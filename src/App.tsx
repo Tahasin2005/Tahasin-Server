@@ -265,7 +265,7 @@ export default function App() {
       const msg = err instanceof Error ? err.message : '';
       if (msg.includes('unauthorized-domain')) {
         setAuthNotice(
-          `Add "${window.location.hostname}" to Firebase Console → Authentication → Settings → Authorized domains, then sign in again.`
+          `Add "${window.location.hostname}" to Firebase Console project "gen-lang-client-0898913492" → Authentication → Settings → Authorized domains, then sign in again.`
         );
       } else {
         setAuthNotice(
