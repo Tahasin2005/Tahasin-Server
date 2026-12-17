@@ -1,0 +1,131 @@
+{
+  "entities": {
+    "NoteFolder": {
+      "title": "NoteFolder",
+      "description": "Nested folder inside Tahasin Server Notes Tree.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "ownerId", "name", "createdAt", "updatedAt"]
+    },
+    "NoteDocument": {
+      "title": "NoteDocument",
+      "description": "Personal note document synced across devices and indexed by AI Agent memory.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "content": { "type": "string", "maxLength": 100000 },
+        "folderId": { "type": "string", "maxLength": 128 },
+        "pinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "ownerId", "title", "content", "pinned", "createdAt", "updatedAt"]
+    },
+    "SocialAutomationItem": {
+      "title": "SocialAutomationItem",
+      "description": "Scheduled cross-platform social post or Reel automation item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "platform": { "type": "string", "enum": ["Facebook", "YouTube", "Instagram", "TikTok", "X"] },
+        "accountName": { "type": "string", "maxLength": 160 },
+        "title": { "type": "string", "maxLength": 300 },
+        "hook": { "type": "string", "maxLength": 500 },
+        "caption": { "type": "string", "maxLength": 10000 },
+        "hashtags": { "type": "array" },
+        "scheduledFor": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["Scheduled", "Draft", "Ready"] },
+        "mediaFileId": { "type": "string", "maxLength": 256 },
+        "mediaFileName": { "type": "string", "maxLength": 256 },
+        "mediaShareLink": { "type": "string", "maxLength": 1024 },
+        "autoSeoEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "ownerId", "platform", "accountName", "title", "hook", "caption", "hashtags", "scheduledFor", "status", "autoSeoEnabled", "createdAt"]
+    },
+    "DailyAgentTask": {
+      "title": "DailyAgentTask",
+      "description": "Saved daily AI agent routine directive.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "scheduleTime": { "type": "string", "maxLength": 32 },
+        "enabled": { "type": "boolean" },
+        "lastRunAt": { "type": "string", "maxLength": 64 },
+        "lastOutput": { "type": "string", "maxLength": 20000 }
+      },
+      "required": ["id", "ownerId", "title", "prompt", "scheduleTime", "enabled"]
+    },
+    "CustomAiPersona": {
+      "title": "CustomAiPersona",
+      "description": "Custom specialist AI agent persona configured by Boss.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "systemPrompt": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "preferredModel": { "type": "string", "enum": ["gemini-4-hydrogen", "gemini-3.5-flash-lite"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "ownerId", "name", "role", "systemPrompt", "preferredModel", "createdAt"]
+    },
+    "WorkspaceSetting": {
+      "title": "WorkspaceSetting",
+      "description": "Private owner workspace setting document (security lock or per-category Drive Gmail routing).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["security", "drive_routing"] },
+        "lockEnabled": { "type": "boolean" },
+        "passwordHash": { "type": "string", "maxLength": 300 },
+        "imageAccount": { "type": "string", "maxLength": 254 },
+        "videoAccount": { "type": "string", "maxLength": 254 },
+        "documentAccount": { "type": "string", "maxLength": 254 },
+        "audioAccount": { "type": "string", "maxLength": 254 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["ownerId", "kind", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/folders/{folderId}": {
+      "schema": { "$ref": "#/entities/NoteFolder" },
+      "description": "Owner's nested folder hierarchy for Notes Tree."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/NoteDocument" },
+      "description": "Owner's notes indexed for cross-device sync and AI Agent memory."
+    },
+    "/users/{userId}/automations/{automationId}": {
+      "schema": { "$ref": "#/entities/SocialAutomationItem" },
+      "description": "Owner's multi-platform social media queue."
+    },
+    "/users/{userId}/agent_tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/DailyAgentTask" },
+      "description": "Owner's daily AI routines."
+    },
+    "/users/{userId}/ai_personas/{personaId}": {
+      "schema": { "$ref": "#/entities/CustomAiPersona" },
+      "description": "Owner's custom specialist AI agents."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WorkspaceSetting" },
+      "description": "Owner's vault lock and per-category Drive Gmail routing settings."
+    }
+  }
+}

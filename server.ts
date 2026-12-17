@@ -338,6 +338,7 @@ async function createServer() {
         model?: string;
         useSearch?: boolean;
         workspaceContext?: string;
+        personaInstruction?: string;
       };
 
       if (!Array.isArray(body.messages) || body.messages.length === 0) {
@@ -352,7 +353,11 @@ async function createServer() {
       const useSearch = Boolean(body.useSearch);
       const workspaceContext =
         typeof body.workspaceContext === 'string'
-          ? body.workspaceContext.slice(0, 2000)
+          ? body.workspaceContext.slice(0, 24000)
+          : '';
+      const personaInstruction =
+        typeof body.personaInstruction === 'string'
+          ? body.personaInstruction.trim().slice(0, 4000)
           : '';
 
       const trimmedMessages = body.messages
@@ -380,13 +385,15 @@ async function createServer() {
         'Always address the user respectfully as "Boss" (or "বস" when replying in Bengali).',
         'Match the user’s language automatically: if Boss writes in Bengali or Banglish, reply naturally in crisp Bengali; if in English, reply in English.',
         'Keep responses structured, direct, and actionable without unnecessary filler.',
-        'Never invent fake data about files, emails, or schedules that were not provided in workspace context.',
+        'When Boss asks about something they wrote, saved, planned, or forgot, carefully search the LIVE NOTES TREE MEMORY section in the workspace context below and quote the exact Note Title, Folder Path, and Updated Date along with the exact details found.',
+        'Never invent fake data about files, notes, emails, or schedules that were not provided in workspace context.',
+        personaInstruction ? `Active Specialist AI Persona Instructions:\n${personaInstruction}` : '',
         workspaceContext
           ? `Live Tahasin Server workspace context for ${req.userEmail ?? 'Boss'}:\n${workspaceContext}`
           : '',
       ]
         .filter(Boolean)
-        .join('\n');
+        .join('\n\n');
 
       const interaction = await ai.interactions.create({
         model,

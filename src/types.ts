@@ -76,7 +76,24 @@ export interface DriveFileItem {
   };
 }
 
-export type MediaCategory = 'image' | 'video' | 'document';
+export type MediaCategory = 'image' | 'video' | 'document' | 'audio';
+
+export interface DriveRoutingConfig {
+  imageAccount: string | null;
+  videoAccount: string | null;
+  documentAccount: string | null;
+  audioAccount: string | null;
+  updatedAt: string;
+}
+
+export interface CustomAiPersona {
+  id: string;
+  name: string;
+  role: string;
+  systemPrompt: string;
+  preferredModel: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite';
+  createdAt: string;
+}
 
 export type MediaPurpose =
   | 'Facebook Post'

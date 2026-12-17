@@ -1,7 +1,5 @@
 import { useState, type FormEvent } from 'react';
 import {
-  Check,
-  Copy,
   Database,
   Lock,
   Plus,
@@ -12,7 +10,11 @@ import {
 } from 'lucide-react';
 import { hashVaultPassword } from '../services/agentApi';
 import { WorkspaceAuthError } from '../services/driveService';
-import { TAHSIN_PROJECT_ID, type SyncStatus } from '../services/tahsinDb';
+import {
+  FIRESTORE_DATABASE_ID,
+  TAHSIN_PROJECT_ID,
+  type SyncStatus,
+} from '../services/tahsinDb';
 import type {
   ConfirmDialogState,
   ConnectedGoogleAccount,
@@ -35,15 +37,6 @@ interface SecuritySettingsViewProps {
   requestConfirm: (config: Omit<ConfirmDialogState, 'isOpen'>) => void;
 }
 
-const FIRESTORE_RULE_SNIPPET = `rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /tahsin_users/{userId}/{document=**} {
-      allow read, write: if true;
-    }
-  }
-}`;
-
 export function SecuritySettingsView({
   activeAccount,
   accounts,
@@ -64,7 +57,6 @@ export function SecuritySettingsView({
   const [isSavingPassword, setIsSavingPassword] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [copiedRule, setCopiedRule] = useState(false);
 
   const handleSetPassword = async (e: FormEvent) => {
     e.preventDefault();
@@ -123,24 +115,15 @@ export function SecuritySettingsView({
     );
   };
 
-  const handleCopyRules = () => {
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(FIRESTORE_RULE_SNIPPET).then(() => {
-        setCopiedRule(true);
-        setTimeout(() => setCopiedRule(false), 2000);
-      });
-    }
-  };
-
   return (
     <div className="space-y-6">
       <div className="border-b border-slate-800/80 pb-6">
         <h1 className="font-display text-2xl font-bold text-white">
-          Accounts, Vault Lock &amp; Firebase Sync
+          Accounts, Vault Lock &amp; Unified Firebase Sync
         </h1>
         <p className="mt-1 text-sm text-slate-400">
           Manage multiple connected Gmail accounts, optional secondary password lock, and your
-          Firebase cloud sync status.
+          single unified Firebase cloud database.
         </p>
       </div>
 
@@ -163,8 +146,8 @@ export function SecuritySettingsView({
               Connected Google Accounts ({accounts.length})
             </h2>
             <p className="text-xs text-slate-400">
-              Add as many Gmail accounts as you want during this session to access each account&apos;s
-              Drive storage and Gmail inbox.
+              Connect separate Gmail accounts for Images, Videos, Documents, and Audio Drive
+              storage without interrupting your primary owner session.
             </p>
           </div>
           <button
@@ -342,18 +325,18 @@ export function SecuritySettingsView({
           </form>
         </section>
 
-        {/* Firebase tahsin-server Sync Status */}
+        {/* Unified Single Firebase Project Sync Status */}
         <section className="rounded-xl border border-slate-800 bg-[#111827] p-6 lg:col-span-6">
           <div className="flex items-start justify-between gap-4 border-b border-slate-800 pb-4">
             <div className="flex items-start gap-3">
               <Database className="mt-0.5 h-5 w-5 shrink-0 text-sky-400" />
               <div>
                 <h2 className="font-display text-base font-semibold text-white">
-                  Firebase Cloud Database ({TAHSIN_PROJECT_ID})
+                  Unified Firebase Cloud ({TAHSIN_PROJECT_ID})
                 </h2>
                 <p className="mt-1 text-xs text-slate-400">
-                  Stores your nested notes, folders, social queue, daily AI routines, and hashed
-                  lock settings across devices.
+                  Single project running Auth, Google Drive/Gmail OAuth, Firestore Enterprise
+                  Database, Notes Tree, Custom AI Personas, and Drive Routing.
                 </p>
               </div>
             </div>
@@ -369,23 +352,28 @@ export function SecuritySettingsView({
 
           <div className="mt-4 space-y-3 text-sm">
             <div className="flex items-center justify-between border-b border-slate-800/70 pb-3">
-              <span className="text-slate-400">Firebase Project</span>
-              <span className="font-mono-tabular text-slate-100">{TAHSIN_PROJECT_ID}</span>
+              <span className="text-slate-400">Unified Project ID</span>
+              <span className="font-mono-tabular text-xs text-slate-100">{TAHSIN_PROJECT_ID}</span>
+            </div>
+            <div className="flex items-center justify-between border-b border-slate-800/70 pb-3">
+              <span className="text-slate-400">Firestore Database</span>
+              <span
+                className="font-mono-tabular text-xs text-slate-200 truncate max-w-[230px]"
+                title={FIRESTORE_DATABASE_ID}
+              >
+                {FIRESTORE_DATABASE_ID}
+              </span>
             </div>
             <div className="flex items-center justify-between border-b border-slate-800/70 pb-3">
               <span className="text-slate-400">GitHub Pages URL</span>
               <a
-                href="https://tahasin2005.github.io/Tahsin-Server/"
+                href="https://tahasin2005.github.io/Tahasin-Server/"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="font-mono-tabular text-xs text-sky-400 hover:text-sky-300 truncate max-w-[230px]"
               >
-                tahasin2005.github.io/Tahsin-Server
+                tahasin2005.github.io/Tahasin-Server
               </a>
-            </div>
-            <div className="flex items-center justify-between border-b border-slate-800/70 pb-3">
-              <span className="text-slate-400">Firestore Rules File</span>
-              <span className="font-mono-tabular text-xs text-slate-200">/firestore.rules</span>
             </div>
             <div className="flex items-center justify-between border-b border-slate-800/70 pb-3">
               <span className="text-slate-400">Sync State</span>
@@ -401,40 +389,16 @@ export function SecuritySettingsView({
             </div>
           </div>
 
-          {syncStatus === 'local-fallback' && (
-            <div className="mt-4 rounded-lg border border-amber-500/30 bg-[#0B0F17] p-4 space-y-2.5">
-              <p className="text-xs font-semibold text-amber-300">
-                Enable Firestore Cloud Sync on {TAHSIN_PROJECT_ID}
-              </p>
+          {syncStatus === 'local-fallback' && syncError && (
+            <div className="mt-4 rounded-lg border border-amber-500/30 bg-[#0B0F17] p-4 space-y-1.5">
+              <p className="text-xs font-semibold text-amber-300">Temporary Cloud Sync Notice</p>
               <p className="text-xs leading-relaxed text-slate-400">
-                Your data is safely saved on this browser right now. To sync across phone and PC via
-                your <span className="text-slate-200">{TAHSIN_PROJECT_ID}</span> Firebase project,
-                create a Firestore database in Firebase Console and apply rules for{' '}
-                <code className="text-sky-300">tahsin_users</code>:
+                Your data is safely cached locally. Click Re-sync once your network connection
+                stabilizes.
               </p>
-              {syncError && (
-                <p className="font-mono-tabular text-[11px] text-slate-500 truncate">{syncError}</p>
-              )}
-              <pre className="overflow-x-auto rounded-md border border-slate-800 bg-slate-950 p-3 font-mono-tabular text-[11px] text-slate-300">
-                {FIRESTORE_RULE_SNIPPET}
-              </pre>
-              <button
-                type="button"
-                onClick={handleCopyRules}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
-              >
-                {copiedRule ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                    Copied Rules
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    Copy Firestore Rules
-                  </>
-                )}
-              </button>
+              <p className="font-mono-tabular text-[11px] text-slate-500 break-words">
+                {syncError}
+              </p>
             </div>
           )}
         </section>

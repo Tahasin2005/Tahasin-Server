@@ -1,4 +1,3 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
@@ -6,19 +5,13 @@ import {
   signInWithPopup,
   type User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { auth, getSecondaryPickerApp } from './firebaseApp';
 import type { ConnectedGoogleAccount } from '../types';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/drive',
   'https://www.googleapis.com/auth/gmail.modify',
 ];
-
-const app = getApps().some((a) => a.name === '[DEFAULT]')
-  ? getApp('[DEFAULT]')
-  : initializeApp(firebaseConfig);
-
-const auth = getAuth(app);
 
 function createGoogleProvider(): GoogleAuthProvider {
   const provider = new GoogleAuthProvider();
@@ -100,6 +93,47 @@ export const googleSignIn = async (): Promise<{
   } finally {
     isSigningIn = false;
   }
+};
+
+/**
+ * Connects an additional Gmail account for Drive storage / Gmail inbox access
+ * using an isolated secondary Firebase Auth app instance so the primary owner's
+ * Firestore session (auth.currentUser) is never overwritten.
+ */
+export const addSecondaryGoogleAccount = async (): Promise<{
+  account: ConnectedGoogleAccount;
+  accounts: ConnectedGoogleAccount[];
+}> => {
+  const secondaryAuth = getAuth(getSecondaryPickerApp());
+  const provider = createGoogleProvider();
+  const result = await signInWithPopup(secondaryAuth, provider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (!credential?.accessToken) {
+    await secondaryAuth.signOut().catch(() => {});
+    throw new Error('Could not obtain Google Workspace access token for this Gmail account.');
+  }
+
+  const email = result.user.email || result.user.uid;
+  const account: ConnectedGoogleAccount = {
+    uid: result.user.uid,
+    email,
+    displayName: result.user.displayName || email.split('@')[0],
+    photoURL: result.user.photoURL,
+    accessToken: credential.accessToken,
+    connectedAt: new Date().toISOString(),
+  };
+
+  inMemoryAccounts.set(email, account);
+  if (!activeAccountEmail) {
+    activeAccountEmail = email;
+  }
+
+  await secondaryAuth.signOut().catch(() => {});
+
+  return {
+    account,
+    accounts: Array.from(inMemoryAccounts.values()),
+  };
 };
 
 export const getConnectedAccounts = (): ConnectedGoogleAccount[] => {

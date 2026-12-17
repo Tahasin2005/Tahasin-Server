@@ -11,6 +11,7 @@ import {
   HardDrive,
   Image as ImageIcon,
   Lock,
+  Music,
   Plus,
   RefreshCw,
   Search,
@@ -31,6 +32,7 @@ import type {
   ConfirmDialogState,
   ConnectedGoogleAccount,
   DriveFileItem,
+  DriveRoutingConfig,
   DriveStorageQuota,
   MediaCategory,
   MediaPurpose,
@@ -39,14 +41,20 @@ import type {
 interface DriveVaultViewProps {
   activeAccount: ConnectedGoogleAccount;
   accounts: ConnectedGoogleAccount[];
+  accountQuotas: Record<string, DriveStorageQuota>;
+  driveRouting: DriveRoutingConfig;
+  onSaveDriveRouting: (next: DriveRoutingConfig) => Promise<void> | void;
   onSwitchAccount: (email: string) => void;
   onAddAccount: () => void;
   quota: DriveStorageQuota | null;
   files: DriveFileItem[];
   isLoading: boolean;
   error: string | null;
-  onRefresh: (category?: 'all' | 'image' | 'video' | 'document' | 'folder', query?: string) => void;
-  onFileAdded: (file: DriveFileItem) => void;
+  onRefresh: (
+    category?: 'all' | 'image' | 'video' | 'document' | 'audio' | 'folder',
+    query?: string
+  ) => void;
+  onFileAdded: (file: DriveFileItem, targetEmail: string) => void;
   onFileUpdated: (file: DriveFileItem) => void;
   onFileDeleted: (fileId: string) => void;
   onAuthExpired: () => void;
@@ -62,9 +70,29 @@ const PURPOSES: MediaPurpose[] = [
   'Personal Vault',
 ];
 
+const ROUTING_CATEGORIES: Array<{
+  key: 'imageAccount' | 'videoAccount' | 'documentAccount' | 'audioAccount';
+  category: MediaCategory;
+  label: string;
+  folderName: string;
+}> = [
+  { key: 'imageAccount', category: 'image', label: 'Images Gmail', folderName: 'Images' },
+  { key: 'videoAccount', category: 'video', label: 'Videos Gmail', folderName: 'Videos' },
+  {
+    key: 'documentAccount',
+    category: 'document',
+    label: 'Documents Gmail',
+    folderName: 'Documents',
+  },
+  { key: 'audioAccount', category: 'audio', label: 'Audio Gmail', folderName: 'Audio' },
+];
+
 export function DriveVaultView({
   activeAccount,
   accounts,
+  accountQuotas,
+  driveRouting,
+  onSaveDriveRouting,
   onSwitchAccount,
   onAddAccount,
   quota,
@@ -79,7 +107,7 @@ export function DriveVaultView({
   requestConfirm,
 }: DriveVaultViewProps) {
   const [filterCategory, setFilterCategory] = useState<
-    'all' | 'image' | 'video' | 'document' | 'folder'
+    'all' | 'image' | 'video' | 'document' | 'audio' | 'folder'
   >('all');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -110,6 +138,57 @@ export function DriveVaultView({
       ? Math.min(100, (quota.usageBytes / quota.limitBytes) * 100)
       : 0;
 
+  // Combined capacity across all connected Gmail Drives
+  const combinedQuota = accounts.reduce(
+    (acc, account) => {
+      const q = accountQuotas[account.email];
+      if (q) {
+        acc.usageBytes += q.usageBytes;
+        acc.limitBytes += q.limitBytes;
+        acc.loadedCount += 1;
+      }
+      return acc;
+    },
+    { usageBytes: 0, limitBytes: 0, loadedCount: 0 }
+  );
+
+  // Determine which Gmail account receives uploads for the selected uploadCategory
+  const assignedEmailForUpload =
+    uploadCategory === 'image'
+      ? driveRouting.imageAccount
+      : uploadCategory === 'video'
+        ? driveRouting.videoAccount
+        : uploadCategory === 'audio'
+          ? driveRouting.audioAccount
+          : driveRouting.documentAccount;
+
+  const routedAccount =
+    (assignedEmailForUpload &&
+      accounts.find((a) => a.email.toLowerCase() === assignedEmailForUpload.toLowerCase())) ||
+    activeAccount;
+
+  const isAssignedMissingInSession = Boolean(
+    assignedEmailForUpload &&
+      !accounts.some((a) => a.email.toLowerCase() === assignedEmailForUpload.toLowerCase())
+  );
+
+  const handleRoutingChange = async (
+    key: 'imageAccount' | 'videoAccount' | 'documentAccount' | 'audioAccount',
+    value: string
+  ) => {
+    const next: DriveRoutingConfig = {
+      ...driveRouting,
+      [key]: value || null,
+      updatedAt: new Date().toISOString(),
+    };
+    await onSaveDriveRouting(next);
+    setActionNotice(
+      value
+        ? `Dedicated Drive storage updated: ${key.replace('Account', '')} files will upload to ${value}.`
+        : `Reset ${key.replace('Account', '')} routing to follow the active Gmail account.`
+    );
+  };
+
   const handleFilePicked = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -118,6 +197,8 @@ export function DriveVaultView({
       setUploadCategory('image');
     } else if (file.type.startsWith('video/')) {
       setUploadCategory('video');
+    } else if (file.type.startsWith('audio/')) {
+      setUploadCategory('audio');
     } else {
       setUploadCategory('document');
     }
@@ -132,17 +213,17 @@ export function DriveVaultView({
     setActionNotice(null);
     try {
       const uploaded = await uploadFileToDrive(
-        activeAccount.accessToken,
+        routedAccount.accessToken,
         selectedFile,
         uploadCategory,
         uploadPurpose,
         uploadPublic
       );
-      onFileAdded(uploaded);
+      onFileAdded(uploaded, routedAccount.email);
       setSelectedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
       setActionNotice(
-        `Uploaded "${uploaded.name}" to Google Drive (${uploadPurpose}, ${
+        `Uploaded "${uploaded.name}" to ${routedAccount.email} (${uploadCategory} · ${uploadPurpose}, ${
           uploadPublic ? 'Public Link Enabled' : 'Private'
         }).`
       );
@@ -219,7 +300,7 @@ export function DriveVaultView({
         ? `Restrict "${file.name}" in Google Drive so nobody else can view it with the public link.`
         : `Allow anyone with the Google Drive link to view "${file.name}". You can disable sharing anytime.`,
       confirmLabel: currentlyPublic ? 'Make Private' : 'Enable Public Link',
-      variant: currentlyPublic ? 'primary' : 'primary',
+      variant: 'primary',
       onConfirm: async () => {
         try {
           const result = await setDrivePublicSharing(
@@ -282,7 +363,7 @@ export function DriveVaultView({
     }
   };
 
-  const applyCategory = (cat: 'all' | 'image' | 'video' | 'document' | 'folder') => {
+  const applyCategory = (cat: 'all' | 'image' | 'video' | 'document' | 'audio' | 'folder') => {
     setFilterCategory(cat);
     onRefresh(cat, searchQuery);
   };
@@ -290,6 +371,7 @@ export function DriveVaultView({
   const renderFileIcon = (mimeType: string) => {
     if (mimeType.startsWith('image/')) return <ImageIcon className="h-4 w-4 text-sky-400" />;
     if (mimeType.startsWith('video/')) return <Film className="h-4 w-4 text-sky-400" />;
+    if (mimeType.startsWith('audio/')) return <Music className="h-4 w-4 text-emerald-400" />;
     if (mimeType === 'application/vnd.google-apps.folder') {
       return <Folder className="h-4 w-4 text-amber-400" />;
     }
@@ -303,8 +385,8 @@ export function DriveVaultView({
         <div>
           <h1 className="font-display text-2xl font-bold text-white">Google Drive Cloud Vault</h1>
           <p className="mt-1 text-sm text-slate-400">
-            Upload images and videos directly to Google Drive, preview, download, and control
-            public or private access.
+            Connect multiple Gmail Drives, assign dedicated accounts for Images, Videos, Documents,
+            and Audio, and manage public or private links.
           </p>
         </div>
 
@@ -372,35 +454,53 @@ export function DriveVaultView({
               </span>
             </div>
             <div className="flex justify-between">
-              <span>Connected Gmail Accounts</span>
-              <span className="font-mono-tabular text-slate-200">{accounts.length}</span>
+              <span>Combined Pool ({accounts.length} Gmail)</span>
+              <span className="font-mono-tabular text-sky-300">
+                {combinedQuota.limitBytes > 0
+                  ? `${formatBytes(combinedQuota.usageBytes)} / ${formatBytes(combinedQuota.limitBytes)}`
+                  : `${accounts.length} connected`}
+              </span>
             </div>
           </div>
         </div>
 
         {/* Direct Categorized Upload Box */}
         <div className="rounded-xl border border-slate-800 bg-[#111827] p-6 lg:col-span-8">
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-base font-semibold text-white">
                 Upload Media to Google Drive
               </h2>
               <p className="text-xs text-slate-400">
-                Choose file type and usage purpose. Automatically organized in Tahasin Server folders.
+                Auto-routed to your assigned Gmail Drive &amp; organized in Tahasin Server folders.
               </p>
             </div>
+            <p className="text-xs text-slate-400">
+              Target Drive:{' '}
+              <span className="font-mono-tabular font-medium text-sky-300">
+                {routedAccount.email}
+              </span>
+            </p>
           </div>
+
+          {isAssignedMissingInSession && (
+            <p className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+              Your assigned {uploadCategory} Gmail ({assignedEmailForUpload}) is not connected in
+              this browser session yet. Click &quot;Add Gmail Account&quot; to connect it, or upload
+              will go to {activeAccount.email}.
+            </p>
+          )}
 
           <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label className="block text-xs font-medium text-slate-300">Media Type</label>
-              <div className="mt-1.5 flex rounded-lg bg-[#0B0F17] p-1 border border-slate-800">
-                {(['image', 'video', 'document'] as MediaCategory[]).map((cat) => (
+              <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-lg bg-[#0B0F17] p-1 border border-slate-800">
+                {(['image', 'video', 'document', 'audio'] as MediaCategory[]).map((cat) => (
                   <button
                     key={cat}
                     type="button"
                     onClick={() => setUploadCategory(cat)}
-                    className={`flex-1 whitespace-nowrap rounded-md px-2 py-1.5 text-xs font-medium capitalize transition-colors ${
+                    className={`whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium capitalize transition-colors ${
                       uploadCategory === cat
                         ? 'bg-slate-800 text-white'
                         : 'text-slate-400 hover:text-slate-200'
@@ -462,7 +562,7 @@ export function DriveVaultView({
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*,video/*,.pdf,.doc,.docx,.txt,.zip"
+              accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.txt,.zip"
               onChange={handleFilePicked}
               className="block w-full text-sm text-slate-300 file:mr-4 file:rounded-lg file:border-0 file:bg-slate-800 file:px-4 file:py-2 file:text-xs file:font-semibold file:text-slate-100 hover:file:bg-slate-700"
             />
@@ -487,6 +587,62 @@ export function DriveVaultView({
         </div>
       </div>
 
+      {/* Dedicated Per-Category Gmail Storage Routing */}
+      <section className="rounded-xl border border-slate-800 bg-[#111827] p-5">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="font-display text-sm font-semibold text-white">
+              Dedicated Gmail Storage Routing
+            </h2>
+            <p className="text-xs text-slate-400">
+              Assign separate Gmail Drives for Images, Videos, Documents, and Audio — saved in your
+              unified cloud database.
+            </p>
+          </div>
+          <span className="text-xs text-slate-500">
+            15 GB free storage per connected Gmail account
+          </span>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {ROUTING_CATEGORIES.map((item) => {
+            const currentVal = driveRouting[item.key] || '';
+            const hasSavedNotConnected =
+              Boolean(currentVal) &&
+              !accounts.some((acc) => acc.email.toLowerCase() === currentVal.toLowerCase());
+            return (
+              <div
+                key={item.key}
+                className="rounded-lg border border-slate-800/90 bg-[#0B0F17] p-3"
+              >
+                <label
+                  htmlFor={`route-${item.key}`}
+                  className="block text-xs font-medium text-slate-300"
+                >
+                  {item.label}
+                </label>
+                <select
+                  id={`route-${item.key}`}
+                  value={currentVal}
+                  onChange={(e) => handleRoutingChange(item.key, e.target.value)}
+                  className="mt-1.5 w-full rounded-md border border-slate-700 bg-[#111827] px-2.5 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                >
+                  <option value="">Follow Active Account</option>
+                  {hasSavedNotConnected && (
+                    <option value={currentVal}>{currentVal} (Reconnect needed)</option>
+                  )}
+                  {accounts.map((acc) => (
+                    <option key={acc.email} value={acc.email}>
+                      {acc.email}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       {actionNotice && (
         <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200">
           {actionNotice}
@@ -506,6 +662,7 @@ export function DriveVaultView({
               { id: 'all', label: 'All Files' },
               { id: 'image', label: 'Images' },
               { id: 'video', label: 'Videos' },
+              { id: 'audio', label: 'Audio' },
               { id: 'document', label: 'Documents' },
               { id: 'folder', label: 'Folders' },
             ] as const
@@ -567,8 +724,8 @@ export function DriveVaultView({
           <div className="px-6 py-14 text-center">
             <p className="text-sm font-medium text-slate-200">No files match this filter</p>
             <p className="mt-1 text-xs text-slate-400">
-              Upload an image, video, or document above to store it in {activeAccount.email}&apos;s
-              Google Drive.
+              Upload an image, video, audio, or document above to store it in {activeAccount.email}
+              &apos;s Google Drive.
             </p>
           </div>
         ) : (
@@ -751,6 +908,12 @@ export function DriveVaultView({
                   controls
                   className="max-h-[65vh] max-w-full rounded-lg"
                 />
+              ) : previewUrl && previewFile.mimeType.startsWith('audio/') ? (
+                <div className="w-full max-w-md space-y-3 text-center">
+                  <Music className="mx-auto h-10 w-10 text-emerald-400" />
+                  <p className="text-sm font-medium text-slate-200">{previewFile.name}</p>
+                  <audio src={previewUrl} controls className="w-full" />
+                </div>
               ) : previewUrl && previewFile.mimeType === 'application/pdf' ? (
                 <iframe
                   src={previewUrl}
@@ -760,7 +923,7 @@ export function DriveVaultView({
               ) : (
                 <div className="text-center">
                   <p className="text-sm text-slate-300">
-                    Direct inline preview is available for images, videos, and PDFs.
+                    Direct inline preview is available for images, videos, audio, and PDFs.
                   </p>
                   {previewFile.webViewLink && (
                     <a

@@ -43,13 +43,19 @@ export interface AgentChatResponse {
 export async function sendAgentMessage(
   accessToken: string,
   messages: Array<Pick<AgentChatMessage, 'role' | 'text'>>,
-  options: { model: string; useSearch: boolean; workspaceContext: string }
+  options: {
+    model: string;
+    useSearch: boolean;
+    workspaceContext: string;
+    personaInstruction?: string;
+  }
 ): Promise<AgentChatResponse> {
   return authedPost<AgentChatResponse>('/api/agent/chat', accessToken, {
     messages,
     model: options.model,
     useSearch: options.useSearch,
     workspaceContext: options.workspaceContext,
+    personaInstruction: options.personaInstruction,
   });
 }
 

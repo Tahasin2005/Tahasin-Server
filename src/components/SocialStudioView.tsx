@@ -1,17 +1,27 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   CalendarClock,
   CheckSquare,
   Copy,
+  ExternalLink,
   Info,
   Link2,
   Plus,
+  RefreshCw,
   Sparkles,
   Square,
   Trash2,
+  Upload,
+  Youtube,
 } from 'lucide-react';
 import { generateSocialSeo } from '../services/agentApi';
-import { WorkspaceAuthError } from '../services/driveService';
+import { fetchDriveFileBlobUrl, WorkspaceAuthError } from '../services/driveService';
+import {
+  getMyYouTubeChannel,
+  uploadVideoToYouTube,
+  type YouTubeChannelInfo,
+  type YouTubeUploadResult,
+} from '../services/youtubeService';
 import type {
   ConfirmDialogState,
   DriveFileItem,
@@ -107,6 +117,122 @@ export function SocialStudioView({
   const [isGenerating, setIsGenerating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Live YouTube Channel & Direct Upload state
+  const [ytChannel, setYtChannel] = useState<YouTubeChannelInfo | null>(null);
+  const [ytLoading, setYtLoading] = useState(false);
+  const [ytNotice, setYtNotice] = useState<string | null>(null);
+  const [ytPrivacy, setYtPrivacy] = useState<'private' | 'unlisted' | 'public'>('private');
+  const [isUploadingYt, setIsUploadingYt] = useState(false);
+  const [ytUploadResult, setYtUploadResult] = useState<YouTubeUploadResult | null>(null);
+  const ytLocalFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const loadYouTubeChannel = useCallback(async () => {
+    setYtLoading(true);
+    setYtNotice(null);
+    try {
+      const ch = await getMyYouTubeChannel(accessToken);
+      setYtChannel(ch);
+      if (!ch) {
+        setYtNotice('No YouTube channel found on this Google account.');
+      }
+    } catch (err) {
+      if (err instanceof WorkspaceAuthError) {
+        onAuthExpired();
+        return;
+      }
+      setYtChannel(null);
+      setYtNotice(
+        err instanceof Error ? err.message : 'Unable to fetch connected YouTube channel.'
+      );
+    } finally {
+      setYtLoading(false);
+    }
+  }, [accessToken, onAuthExpired]);
+
+  useEffect(() => {
+    loadYouTubeChannel();
+  }, [loadYouTubeChannel]);
+
+  const executeYouTubeUpload = async (fileBlob: Blob, fileName: string) => {
+    setIsUploadingYt(true);
+    setError(null);
+    setNotice(null);
+    setYtUploadResult(null);
+    try {
+      const tags = hashtagsText
+        .split(/[\s,]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const fullDescription = [hook.trim(), caption.trim(), hashtagsText.trim()]
+        .filter(Boolean)
+        .join('\n\n');
+      const publishAtIso = scheduledFor ? new Date(scheduledFor).toISOString() : undefined;
+
+      const uploaded = await uploadVideoToYouTube(accessToken, {
+        file: fileBlob,
+        fileName,
+        title: title.trim() || topic.trim() || fileName.replace(/\.[^.]+$/, ''),
+        description: fullDescription,
+        tags,
+        privacyStatus: ytPrivacy,
+        publishAtIso,
+      });
+
+      setYtUploadResult(uploaded);
+      setNotice(`Uploaded "${uploaded.title}" directly to your YouTube channel!`);
+    } catch (err) {
+      if (err instanceof WorkspaceAuthError) {
+        onAuthExpired();
+        return;
+      }
+      setError(err instanceof Error ? err.message : 'YouTube direct upload failed.');
+    } finally {
+      setIsUploadingYt(false);
+    }
+  };
+
+  const handleRequestYouTubeUpload = (localFile?: File) => {
+    const driveVideo =
+      selectedMedia && selectedMedia.mimeType.startsWith('video/') ? selectedMedia : null;
+
+    if (!localFile && !driveVideo) {
+      ytLocalFileInputRef.current?.click();
+      return;
+    }
+
+    const targetName = localFile ? localFile.name : driveVideo!.name;
+    const targetTitle = title.trim() || topic.trim() || targetName.replace(/\.[^.]+$/, '');
+    const visibilityLabel = scheduledFor ? `Scheduled (${scheduledFor})` : ytPrivacy;
+
+    requestConfirm({
+      title: 'Upload Video Directly to YouTube?',
+      description: `Publish "${targetTitle}" (${targetName}) to ${
+        ytChannel ? ytChannel.title : 'your YouTube channel'
+      } with visibility "${visibilityLabel}"?`,
+      confirmLabel: 'Upload to YouTube',
+      variant: 'primary',
+      onConfirm: async () => {
+        if (localFile) {
+          await executeYouTubeUpload(localFile, localFile.name);
+        } else if (driveVideo) {
+          setIsUploadingYt(true);
+          try {
+            const { url, blob } = await fetchDriveFileBlobUrl(accessToken, driveVideo.id);
+            URL.revokeObjectURL(url);
+            await executeYouTubeUpload(blob, driveVideo.name);
+          } catch (err) {
+            setIsUploadingYt(false);
+            if (err instanceof WorkspaceAuthError) {
+              onAuthExpired();
+              return;
+            }
+            setError(err instanceof Error ? err.message : 'Could not fetch video from Google Drive.');
+          }
+        }
+      },
+    });
+  };
 
   useEffect(() => {
     if (!pendingHandoff) return;
@@ -289,6 +415,88 @@ export function SocialStudioView({
             ))}
           </div>
         </section>
+      )}
+
+      {/* Connected YouTube Channel Status */}
+      <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-800 bg-[#111827] px-5 py-4">
+        <div className="flex items-center gap-3.5 min-w-0">
+          {ytChannel?.thumbnailUrl ? (
+            <img
+              src={ytChannel.thumbnailUrl}
+              alt={ytChannel.title}
+              referrerPolicy="no-referrer"
+              className="h-11 w-11 shrink-0 rounded-full border border-slate-700 object-cover"
+            />
+          ) : (
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-red-500/30 bg-red-500/10 text-red-400">
+              <Youtube className="h-5 w-5" />
+            </div>
+          )}
+          <div className="min-w-0">
+            {ytChannel ? (
+              <>
+                <p className="truncate text-sm font-semibold text-white">
+                  {ytChannel.title}{' '}
+                  {ytChannel.customUrl && (
+                    <span className="font-normal text-slate-400">({ytChannel.customUrl})</span>
+                  )}
+                </p>
+                <p className="mt-0.5 font-mono-tabular text-xs text-slate-400">
+                  {Number(ytChannel.subscriberCount).toLocaleString()} Subscribers ·{' '}
+                  {Number(ytChannel.videoCount).toLocaleString()} Videos · Auto-Connected via Gmail
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-sm font-semibold text-slate-200">
+                  {ytLoading ? 'Detecting connected YouTube channel...' : 'YouTube Channel Auto-Link'}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  {ytNotice ||
+                    'Your Gmail account’s YouTube channel connects automatically once YouTube Data API v3 is enabled on Tahasin Server 2 (gen-lang-client-0898913492).'}
+                </p>
+              </>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={loadYouTubeChannel}
+          disabled={ytLoading}
+          className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-60"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 text-sky-400 ${ytLoading ? 'animate-spin' : ''}`} />
+          Refresh Channel
+        </button>
+      </section>
+
+      {ytUploadResult && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
+          <span>
+            YouTube upload complete: <strong className="text-white">{ytUploadResult.title}</strong>
+          </span>
+          <div className="flex items-center gap-3 shrink-0">
+            <a
+              href={ytUploadResult.watchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-medium text-sky-300 hover:text-sky-200"
+            >
+              Watch Video
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+            <a
+              href={ytUploadResult.studioUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-medium text-emerald-300 hover:text-emerald-200"
+            >
+              YouTube Studio
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          </div>
+        </div>
       )}
 
       {notice && (
@@ -495,23 +703,45 @@ export function SocialStudioView({
               className="mt-1.5 w-full rounded-lg border border-slate-700 bg-[#0B0F17] px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
             />
           </div>
-          <div className="lg:col-span-5 flex items-center justify-between gap-3">
-            <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={autoSeoEnabled}
-                onChange={(e) => setAutoSeoEnabled(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-700 bg-[#0B0F17] accent-sky-500"
-              />
-              Auto-SEO
-            </label>
+          <div className="lg:col-span-5 flex flex-wrap items-center justify-end gap-2.5">
+            <input
+              ref={ytLocalFileInputRef}
+              type="file"
+              accept="video/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) handleRequestYouTubeUpload(file);
+              }}
+            />
+            <select
+              aria-label="YouTube privacy"
+              value={ytPrivacy}
+              onChange={(e) =>
+                setYtPrivacy(e.target.value as 'private' | 'unlisted' | 'public')
+              }
+              className="rounded-lg border border-slate-700 bg-[#0B0F17] px-2.5 py-2 text-xs text-slate-200 focus:border-sky-500 focus:outline-none"
+            >
+              <option value="private">YT: Private</option>
+              <option value="unlisted">YT: Unlisted</option>
+              <option value="public">YT: Public</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => handleRequestYouTubeUpload()}
+              disabled={isUploadingYt}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg border border-red-500/40 bg-red-500/15 px-3.5 py-2 text-xs font-semibold text-red-200 transition-colors hover:bg-red-500/25 disabled:opacity-50"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {isUploadingYt ? 'Uploading to YouTube...' : 'Upload to YouTube'}
+            </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg bg-sky-500 px-4 py-2.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400"
             >
               <Plus className="h-4 w-4" />
-              Queue to {selectedPlatforms.length}{' '}
-              {selectedPlatforms.length === 1 ? 'Platform' : 'Platforms'}
+              Queue ({selectedPlatforms.length})
             </button>
           </div>
         </div>

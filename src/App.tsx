@@ -32,6 +32,7 @@ import {
 } from './services/driveService';
 import { listGmailMessages } from './services/gmailService';
 import {
+  addSecondaryGoogleAccount,
   getActiveAccount,
   googleSignIn,
   initAuth,
@@ -40,13 +41,17 @@ import {
   setActiveAccountEmail,
 } from './services/googleAuth';
 import {
+  DEFAULT_DRIVE_ROUTING,
   loadWorkspaceData,
   removeAgentTask,
+  removeAiPersona,
   removeAutomation,
   removeFolder,
   removeNote,
   saveAgentTask,
+  saveAiPersona,
   saveAutomation,
+  saveDriveRouting,
   saveFolder,
   saveNote,
   saveSecuritySettings,
@@ -55,8 +60,10 @@ import {
 import type {
   ConfirmDialogState,
   ConnectedGoogleAccount,
+  CustomAiPersona,
   DailyAgentTask,
   DriveFileItem,
+  DriveRoutingConfig,
   DriveStorageQuota,
   GmailMessageSummary,
   NavSection,
@@ -105,6 +112,7 @@ export default function App() {
 
   // Live Google Drive state
   const [quota, setQuota] = useState<DriveStorageQuota | null>(null);
+  const [accountQuotas, setAccountQuotas] = useState<Record<string, DriveStorageQuota>>({});
   const [driveFiles, setDriveFiles] = useState<DriveFileItem[]>([]);
   const [isLoadingDrive, setIsLoadingDrive] = useState(false);
   const [driveError, setDriveError] = useState<string | null>(null);
@@ -114,11 +122,13 @@ export default function App() {
   const [isLoadingGmail, setIsLoadingGmail] = useState(false);
   const [gmailError, setGmailError] = useState<string | null>(null);
 
-  // Firebase tahsin-server synced data
+  // Unified Firebase synced data
   const [folders, setFolders] = useState<NoteFolder[]>([]);
   const [notes, setNotes] = useState<NoteDocument[]>([]);
   const [automations, setAutomations] = useState<SocialAutomationItem[]>([]);
   const [agentTasks, setAgentTasks] = useState<DailyAgentTask[]>([]);
+  const [aiPersonas, setAiPersonas] = useState<CustomAiPersona[]>([]);
+  const [driveRouting, setDriveRouting] = useState<DriveRoutingConfig>(DEFAULT_DRIVE_ROUTING);
   const [security, setSecurity] = useState<SecuritySettings>({
     lockEnabled: false,
     passwordHash: null,
@@ -148,7 +158,7 @@ export default function App() {
   const fetchDriveData = useCallback(
     async (
       account: ConnectedGoogleAccount,
-      category: 'all' | 'image' | 'video' | 'document' | 'folder' = 'all',
+      category: 'all' | 'image' | 'video' | 'document' | 'audio' | 'folder' = 'all',
       query = ''
     ) => {
       setIsLoadingDrive(true);
@@ -159,6 +169,7 @@ export default function App() {
           listDriveFiles(account.accessToken, { category, query }),
         ]);
         setQuota(q);
+        setAccountQuotas((prev) => ({ ...prev, [account.email]: q }));
         setDriveFiles(files);
       } catch (err) {
         if (err instanceof WorkspaceAuthError) {
@@ -199,6 +210,8 @@ export default function App() {
     setNotes(data.notes);
     setAutomations(data.automations);
     setAgentTasks(data.agentTasks);
+    setAiPersonas(data.aiPersonas);
+    setDriveRouting(data.driveRouting);
     setSecurity(data.security);
     setSyncStatus(data.syncStatus);
     setSyncError(data.syncError);
@@ -242,6 +255,17 @@ export default function App() {
     fetchGmailData(activeAccount);
   }, [activeAccount, needsAuth, fetchDriveData, fetchGmailData]);
 
+  useEffect(() => {
+    if (needsAuth || accounts.length === 0) return;
+    accounts.forEach((acc) => {
+      getDriveStorageQuota(acc.accessToken)
+        .then((q) => {
+          setAccountQuotas((prev) => ({ ...prev, [acc.email]: q }));
+        })
+        .catch(() => {});
+    });
+  }, [accounts, needsAuth]);
+
   const handleLogin = async () => {
     setIsLoggingIn(true);
     setAuthNotice(null);
@@ -265,7 +289,7 @@ export default function App() {
       const msg = err instanceof Error ? err.message : '';
       if (msg.includes('unauthorized-domain')) {
         setAuthNotice(
-          `Add "${window.location.hostname}" to Firebase Console project "gen-lang-client-0898913492" → Authentication → Settings → Authorized domains, then sign in again.`
+          `Add "${window.location.hostname}" to Firebase Console → "Tahasin Server 2" (gen-lang-client-0898913492) → Authentication → Settings → Authorized domains, then sign in again.`
         );
       } else {
         setAuthNotice(
@@ -281,9 +305,13 @@ export default function App() {
 
   const handleAddAnotherAccount = async () => {
     try {
-      const result = await googleSignIn();
+      const result = await addSecondaryGoogleAccount();
       setAccounts(result.accounts);
-      setActiveAccount(result.account);
+      getDriveStorageQuota(result.account.accessToken)
+        .then((q) => {
+          setAccountQuotas((prev) => ({ ...prev, [result.account.email]: q }));
+        })
+        .catch(() => {});
     } catch {
       // User closed account picker
     }
@@ -391,6 +419,29 @@ export default function App() {
     setSyncStatus(status);
   };
 
+  const handleSaveAiPersona = async (persona: CustomAiPersona) => {
+    if (!ownerEmail) return;
+    const next = [...aiPersonas.filter((p) => p.id !== persona.id), persona];
+    setAiPersonas(next);
+    const status = await saveAiPersona(ownerEmail, persona, next);
+    setSyncStatus(status);
+  };
+
+  const handleDeleteAiPersona = async (personaId: string) => {
+    if (!ownerEmail) return;
+    const next = aiPersonas.filter((p) => p.id !== personaId);
+    setAiPersonas(next);
+    const status = await removeAiPersona(ownerEmail, personaId, next);
+    setSyncStatus(status);
+  };
+
+  const handleSaveDriveRouting = async (next: DriveRoutingConfig) => {
+    if (!ownerEmail) return;
+    setDriveRouting(next);
+    const status = await saveDriveRouting(ownerEmail, next);
+    setSyncStatus(status);
+  };
+
   const handleUpdateSecurity = async (next: SecuritySettings) => {
     if (!ownerEmail) return;
     setSecurity(next);
@@ -404,14 +455,68 @@ export default function App() {
     const quotaText = quota
       ? `${formatBytes(quota.usageBytes)} used of ${formatBytes(quota.limitBytes)}`
       : 'not loaded';
+
+    const folderMap = new Map(folders.map((f) => [f.id, f]));
+    const resolveFolderPath = (folderId: string | null): string => {
+      if (!folderId) return 'Root';
+      const parts: string[] = [];
+      let currentId: string | null = folderId;
+      let depth = 0;
+      while (currentId && depth < 8) {
+        const folder = folderMap.get(currentId);
+        if (!folder) break;
+        parts.unshift(folder.name);
+        currentId = folder.parentId;
+        depth += 1;
+      }
+      return parts.length > 0 ? parts.join(' / ') : 'Root';
+    };
+
+    const sortedNotes = [...notes].sort(
+      (a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime()
+    );
+
+    const noteBlocks: string[] = [];
+    let notesChars = 0;
+    const MAX_NOTES_CHARS = 18500;
+    for (const note of sortedNotes) {
+      const folderPath = resolveFolderPath(note.folderId);
+      const updated = note.updatedAt ? note.updatedAt.slice(0, 10) : 'unknown date';
+      const block = `- [${note.pinned ? 'PINNED · ' : ''}${folderPath}] "${note.title}" (Updated: ${updated})\n  ${(note.content || '(empty note)').trim().slice(0, 2200)}`;
+      if (notesChars + block.length > MAX_NOTES_CHARS) break;
+      noteBlocks.push(block);
+      notesChars += block.length;
+    }
+
+    const routingSummary = [
+      `Images -> ${driveRouting.imageAccount || 'Active Gmail'}`,
+      `Videos -> ${driveRouting.videoAccount || 'Active Gmail'}`,
+      `Documents -> ${driveRouting.documentAccount || 'Active Gmail'}`,
+      `Audio -> ${driveRouting.audioAccount || 'Active Gmail'}`,
+    ].join(' | ');
+
     return [
-      `Active Google account: ${activeAccount.email} (${accounts.length} total connected)`,
-      `Google Drive storage: ${quotaText}, ${driveFiles.length} recent files visible`,
+      `Active Google account: ${activeAccount.email} (${accounts.length} connected: ${accounts.map((a) => a.email).join(', ')})`,
+      `Dedicated Drive routing: ${routingSummary}`,
+      `Active Google Drive storage: ${quotaText}, ${driveFiles.length} recent files visible`,
       `Gmail inbox: ${unread} unread out of ${gmailMessages.length} loaded messages`,
-      `Notes tree: ${notes.length} notes across ${folders.length} folders`,
       `Social automation queue: ${automations.length} posts`,
+      `Notes tree total: ${notes.length} notes across ${folders.length} folders`,
+      noteBlocks.length > 0
+        ? `\n=== LIVE NOTES TREE MEMORY (${noteBlocks.length}/${notes.length} indexed) ===\n${noteBlocks.join('\n')}`
+        : '\n=== LIVE NOTES TREE MEMORY ===\n(No notes saved yet)',
     ].join('\n');
-  }, [activeAccount, accounts.length, quota, driveFiles.length, gmailMessages, notes.length, folders.length, automations.length]);
+  }, [
+    activeAccount,
+    accounts,
+    driveRouting,
+    quota,
+    driveFiles.length,
+    gmailMessages,
+    notes,
+    folders,
+    automations.length,
+  ]);
 
   if (isCheckingAuth) {
     return (
@@ -642,9 +747,13 @@ export default function App() {
             <AgentView
               accessToken={activeAccount.accessToken}
               workspaceContext={workspaceContext}
+              notesCount={notes.length}
               tasks={agentTasks}
+              personas={aiPersonas}
               onSaveTask={handleSaveAgentTask}
               onDeleteTask={handleDeleteAgentTask}
+              onSavePersona={handleSaveAiPersona}
+              onDeletePersona={handleDeleteAiPersona}
               onAuthExpired={handleAuthExpired}
               requestConfirm={requestConfirm}
             />
@@ -656,7 +765,10 @@ export default function App() {
               onDriveFileUploaded={(file) => {
                 setDriveFiles((prev) => [file, ...prev]);
                 getDriveStorageQuota(activeAccount.accessToken)
-                  .then(setQuota)
+                  .then((q) => {
+                    setQuota(q);
+                    setAccountQuotas((prev) => ({ ...prev, [activeAccount.email]: q }));
+                  })
                   .catch(() => {});
               }}
               onSendToSocial={(payload) => {
@@ -671,6 +783,9 @@ export default function App() {
             <DriveVaultView
               activeAccount={activeAccount}
               accounts={accounts}
+              accountQuotas={accountQuotas}
+              driveRouting={driveRouting}
+              onSaveDriveRouting={handleSaveDriveRouting}
               onSwitchAccount={handleSwitchAccount}
               onAddAccount={handleAddAnotherAccount}
               quota={quota}
@@ -678,11 +793,23 @@ export default function App() {
               isLoading={isLoadingDrive}
               error={driveError}
               onRefresh={(cat, q) => fetchDriveData(activeAccount, cat, q)}
-              onFileAdded={(file) => {
-                setDriveFiles((prev) => [file, ...prev]);
-                getDriveStorageQuota(activeAccount.accessToken)
-                  .then(setQuota)
-                  .catch(() => {});
+              onFileAdded={(file, targetEmail) => {
+                if (targetEmail.toLowerCase() === activeAccount.email.toLowerCase()) {
+                  setDriveFiles((prev) => [file, ...prev]);
+                }
+                const targetAcc = accounts.find(
+                  (a) => a.email.toLowerCase() === targetEmail.toLowerCase()
+                );
+                if (targetAcc) {
+                  getDriveStorageQuota(targetAcc.accessToken)
+                    .then((q) => {
+                      setAccountQuotas((prev) => ({ ...prev, [targetAcc.email]: q }));
+                      if (targetAcc.email.toLowerCase() === activeAccount.email.toLowerCase()) {
+                        setQuota(q);
+                      }
+                    })
+                    .catch(() => {});
+                }
               }}
               onFileUpdated={(updated) =>
                 setDriveFiles((prev) =>
@@ -756,7 +883,7 @@ export default function App() {
               onLockNow={() => setIsVaultLocked(true)}
               syncStatus={syncStatus}
               syncError={syncError}
-              onResyncDb={() => loadDbForEmail(activeAccount.email, false)}
+              onResyncDb={() => loadDbForEmail(AUTHORIZED_OWNER_EMAIL, false)}
               onAuthExpired={handleAuthExpired}
               requestConfirm={requestConfirm}
             />

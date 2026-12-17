@@ -1,12 +1,224 @@
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Tahsin Server user workspace collections:
-    // folders, notes, automations, agent_tasks, and settings
-    match /tahsin_users/{userId}/{document=**} {
-      // For quick testing across AI Studio preview & GitHub Pages
-      // (Replace with `request.auth != null` once Firebase Auth runs directly on tahsin-server)
-      allow read, write: if true;
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAuthorizedOwner(userId) {
+      return isSignedIn()
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'tahasinahammed58@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptionalStringOrNull(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidFolder(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'parentId', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.ownerId == request.auth.uid
+        && isValidString(data.name, 1, 160)
+        && isOptionalStringOrNull(data, 'parentId', 128)
+        && isValidString(data.createdAt, 1, 64)
+        && isValidString(data.updatedAt, 1, 64);
+    }
+
+    function isValidNote(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'content', 'pinned', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'content', 'folderId', 'pinned', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.ownerId == request.auth.uid
+        && isValidString(data.title, 1, 240)
+        && isValidString(data.content, 0, 100000)
+        && isOptionalStringOrNull(data, 'folderId', 128)
+        && data.pinned is bool
+        && isValidString(data.createdAt, 1, 64)
+        && isValidString(data.updatedAt, 1, 64);
+    }
+
+    function isValidAutomation(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'platform', 'accountName', 'title', 'hook', 'caption', 'hashtags', 'scheduledFor', 'status', 'autoSeoEnabled', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'platform', 'accountName', 'title', 'hook', 'caption', 'hashtags', 'scheduledFor', 'status', 'mediaFileId', 'mediaFileName', 'mediaShareLink', 'autoSeoEnabled', 'createdAt'])
+        && isValidId(data.id)
+        && data.ownerId == request.auth.uid
+        && data.platform in ['Facebook', 'YouTube', 'Instagram', 'TikTok', 'X']
+        && isValidString(data.accountName, 1, 160)
+        && isValidString(data.title, 1, 300)
+        && isValidString(data.hook, 0, 500)
+        && isValidString(data.caption, 0, 10000)
+        && data.hashtags is list
+        && data.hashtags.size() <= 30
+        && (data.hashtags.size() == 0 || (data.hashtags[0] is string && data.hashtags[0].size() <= 80))
+        && isValidString(data.scheduledFor, 1, 64)
+        && data.status in ['Scheduled', 'Draft', 'Ready']
+        && isOptionalStringOrNull(data, 'mediaFileId', 256)
+        && isOptionalStringOrNull(data, 'mediaFileName', 256)
+        && isOptionalStringOrNull(data, 'mediaShareLink', 1024)
+        && data.autoSeoEnabled is bool
+        && isValidString(data.createdAt, 1, 64);
+    }
+
+    function isValidAgentTask(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'prompt', 'scheduleTime', 'enabled'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'prompt', 'scheduleTime', 'enabled', 'lastRunAt', 'lastOutput'])
+        && isValidId(data.id)
+        && data.ownerId == request.auth.uid
+        && isValidString(data.title, 1, 200)
+        && isValidString(data.prompt, 1, 4000)
+        && isValidString(data.scheduleTime, 1, 32)
+        && data.enabled is bool
+        && isOptionalStringOrNull(data, 'lastRunAt', 64)
+        && isOptionalStringOrNull(data, 'lastOutput', 20000);
+    }
+
+    function isValidAiPersona(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'role', 'systemPrompt', 'preferredModel', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'role', 'systemPrompt', 'preferredModel', 'createdAt'])
+        && isValidId(data.id)
+        && data.ownerId == request.auth.uid
+        && isValidString(data.name, 1, 120)
+        && isValidString(data.role, 1, 160)
+        && isValidString(data.systemPrompt, 1, 4000)
+        && data.preferredModel in ['gemini-4-hydrogen', 'gemini-3.5-flash-lite']
+        && isValidString(data.createdAt, 1, 64);
+    }
+
+    function isValidSetting(data, settingId) {
+      return data.ownerId == request.auth.uid
+        && isValidString(data.updatedAt, 1, 64)
+        && (
+          (settingId == 'security'
+            && data.keys().hasAll(['ownerId', 'kind', 'lockEnabled', 'passwordHash', 'updatedAt'])
+            && data.keys().hasOnly(['ownerId', 'kind', 'lockEnabled', 'passwordHash', 'updatedAt'])
+            && data.kind == 'security'
+            && data.lockEnabled is bool
+            && isOptionalStringOrNull(data, 'passwordHash', 300))
+          ||
+          (settingId == 'drive_routing'
+            && data.keys().hasAll(['ownerId', 'kind', 'updatedAt'])
+            && data.keys().hasOnly(['ownerId', 'kind', 'imageAccount', 'videoAccount', 'documentAccount', 'audioAccount', 'updatedAt'])
+            && data.kind == 'drive_routing'
+            && isOptionalStringOrNull(data, 'imageAccount', 254)
+            && isOptionalStringOrNull(data, 'videoAccount', 254)
+            && isOptionalStringOrNull(data, 'documentAccount', 254)
+            && isOptionalStringOrNull(data, 'audioAccount', 254))
+        );
+    }
+
+    // --- Collection Match Blocks ---
+    match /users/{userId}/folders/{folderId} {
+      allow get: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(folderId);
+      allow list: if isAuthorizedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(folderId)
+        && isValidFolder(incoming()) && incoming().id == folderId;
+      allow update: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(folderId)
+        && isValidFolder(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'parentId', 'updatedAt']);
+      allow delete: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(folderId);
+    }
+
+    match /users/{userId}/notes/{noteId} {
+      allow get: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(noteId);
+      allow list: if isAuthorizedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(noteId)
+        && isValidNote(incoming()) && incoming().id == noteId;
+      allow update: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(noteId)
+        && isValidNote(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'folderId', 'pinned', 'updatedAt']);
+      allow delete: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(noteId);
+    }
+
+    match /users/{userId}/automations/{automationId} {
+      allow get: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(automationId);
+      allow list: if isAuthorizedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(automationId)
+        && isValidAutomation(incoming()) && incoming().id == automationId;
+      allow update: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(automationId)
+        && isValidAutomation(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['platform', 'accountName', 'title', 'hook', 'caption', 'hashtags', 'scheduledFor', 'status', 'mediaFileId', 'mediaFileName', 'mediaShareLink', 'autoSeoEnabled']);
+      allow delete: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(automationId);
+    }
+
+    match /users/{userId}/agent_tasks/{taskId} {
+      allow get: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(taskId);
+      allow list: if isAuthorizedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(taskId)
+        && isValidAgentTask(incoming()) && incoming().id == taskId;
+      allow update: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(taskId)
+        && isValidAgentTask(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'prompt', 'scheduleTime', 'enabled', 'lastRunAt', 'lastOutput']);
+      allow delete: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(taskId);
+    }
+
+    match /users/{userId}/ai_personas/{personaId} {
+      allow get: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(personaId);
+      allow list: if isAuthorizedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(personaId)
+        && isValidAiPersona(incoming()) && incoming().id == personaId;
+      allow update: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(personaId)
+        && isValidAiPersona(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'systemPrompt', 'preferredModel']);
+      allow delete: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(personaId);
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow get: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(settingId)
+        && (settingId == 'security' || settingId == 'drive_routing');
+      allow list: if isAuthorizedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(settingId)
+        && isValidSetting(incoming(), settingId);
+      allow update: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(settingId)
+        && isValidSetting(incoming(), settingId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().kind == existing().kind
+        && (
+          (settingId == 'security' && incoming().diff(existing()).affectedKeys().hasOnly(['lockEnabled', 'passwordHash', 'updatedAt']))
+          ||
+          (settingId == 'drive_routing' && incoming().diff(existing()).affectedKeys().hasOnly(['imageAccount', 'videoAccount', 'documentAccount', 'audioAccount', 'updatedAt']))
+        );
+      allow delete: if false;
     }
   }
 }

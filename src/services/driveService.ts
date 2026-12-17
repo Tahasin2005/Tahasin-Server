@@ -58,7 +58,7 @@ export async function getDriveStorageQuota(accessToken: string): Promise<DriveSt
 
 export async function listDriveFiles(
   accessToken: string,
-  options?: { query?: string; category?: 'all' | 'image' | 'video' | 'document' | 'folder' }
+  options?: { query?: string; category?: 'all' | 'image' | 'video' | 'document' | 'audio' | 'folder' }
 ): Promise<DriveFileItem[]> {
   const clauses: string[] = ['trashed = false'];
   const category = options?.category || 'all';
@@ -67,6 +67,8 @@ export async function listDriveFiles(
     clauses.push("mimeType contains 'image/'");
   } else if (category === 'video') {
     clauses.push("mimeType contains 'video/'");
+  } else if (category === 'audio') {
+    clauses.push("mimeType contains 'audio/'");
   } else if (category === 'folder') {
     clauses.push("mimeType = 'application/vnd.google-apps.folder'");
   } else if (category === 'document') {
@@ -161,7 +163,13 @@ export async function uploadFileToDrive(
 ): Promise<DriveFileItem> {
   const rootFolderId = await ensureFolder(accessToken, 'Tahasin Server');
   const subFolderName =
-    category === 'image' ? 'Images' : category === 'video' ? 'Videos' : 'Documents';
+    category === 'image'
+      ? 'Images'
+      : category === 'video'
+        ? 'Videos'
+        : category === 'audio'
+          ? 'Audio'
+          : 'Documents';
   const targetFolderId = await ensureFolder(accessToken, subFolderName, rootFolderId);
 
   const metadata = {
