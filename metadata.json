@@ -1,0 +1,6 @@
+{
+  "name": "Tahsin Server",
+  "description": "Personal command center unifying Google Drive media storage, multi-account Gmail, nested Firebase notes, social automation planning, and an AI voice assistant.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
