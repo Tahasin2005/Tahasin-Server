@@ -69,6 +69,8 @@ export interface DriveFileItem {
   thumbnailLink?: string;
   description?: string;
   shared?: boolean;
+  parents?: string[];
+  accountEmail?: string;
   permissions?: DrivePermission[];
   appProperties?: {
     tahsinPurpose?: string;
@@ -77,6 +79,66 @@ export interface DriveFileItem {
 }
 
 export type MediaCategory = 'image' | 'video' | 'document' | 'audio';
+
+export interface StorageSection {
+  id: string;
+  name: string;
+  mediaKind: 'image' | 'video' | 'document' | 'audio' | 'custom';
+  assignedEmails: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WorkspaceFile {
+  id: string;
+  folderName: string;
+  fileName: string;
+  content: string;
+  mimeType: string;
+  sizeBytes: number;
+  movedToDrive: boolean;
+  driveFileId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AutomationWorkflow {
+  id: string;
+  name: string;
+  description: string;
+  platform: 'YouTube' | 'Facebook' | 'Instagram' | 'TikTok' | 'X' | 'Multi-Platform';
+  triggerSchedule: string;
+  steps: string[];
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ParallelAgentLane {
+  id: string;
+  name: string;
+  model: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite';
+  instruction: string;
+}
+
+export interface ParallelAgentResult {
+  laneId: string;
+  name: string;
+  model: string;
+  reply: string;
+  error?: string;
+  durationMs: number;
+}
+
+export interface GeneratedProjectBundle {
+  folderName: string;
+  summary: string;
+  files: Array<{
+    fileName: string;
+    mimeType: string;
+    content: string;
+  }>;
+}
 
 export interface DriveRoutingConfig {
   imageAccount: string | null;

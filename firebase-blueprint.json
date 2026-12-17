@@ -84,6 +84,58 @@
       },
       "required": ["id", "ownerId", "name", "role", "systemPrompt", "preferredModel", "createdAt"]
     },
+    "StorageSection": {
+      "title": "StorageSection",
+      "description": "Custom or default media storage section linked to one or more Gmail Drives.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mediaKind": { "type": "string", "enum": ["image", "video", "document", "audio", "custom"] },
+        "assignedEmails": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "ownerId", "name", "mediaKind", "assignedEmails", "createdAt", "updatedAt"]
+    },
+    "WorkspaceFile": {
+      "title": "WorkspaceFile",
+      "description": "Firebase staging file or AI-generated project file ready to move to Google Drive.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "folderName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "content": { "type": "string", "maxLength": 120000 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sizeBytes": { "type": "number" },
+        "movedToDrive": { "type": "boolean" },
+        "driveFileId": { "type": "string", "maxLength": 256 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "ownerId", "folderName", "fileName", "content", "mimeType", "sizeBytes", "movedToDrive", "createdAt", "updatedAt"]
+    },
+    "AutomationWorkflow": {
+      "title": "AutomationWorkflow",
+      "description": "AI-created automation workflow linking Reels Maker, Drive, and Social Channels.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "platform": { "type": "string", "enum": ["YouTube", "Facebook", "Instagram", "TikTok", "X", "Multi-Platform"] },
+        "triggerSchedule": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "steps": { "type": "array" },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "ownerId", "name", "description", "platform", "triggerSchedule", "steps", "enabled", "createdAt", "updatedAt"]
+    },
     "WorkspaceSetting": {
       "title": "WorkspaceSetting",
       "description": "Private owner workspace setting document (security lock or per-category Drive Gmail routing).",
@@ -122,6 +174,18 @@
     "/users/{userId}/ai_personas/{personaId}": {
       "schema": { "$ref": "#/entities/CustomAiPersona" },
       "description": "Owner's custom specialist AI agents."
+    },
+    "/users/{userId}/storage_sections/{sectionId}": {
+      "schema": { "$ref": "#/entities/StorageSection" },
+      "description": "Owner's custom and default Storage sections mapped to Gmail Drives."
+    },
+    "/users/{userId}/workspace_files/{fileId}": {
+      "schema": { "$ref": "#/entities/WorkspaceFile" },
+      "description": "Firebase staging and AI-generated project files ready to move to Drive."
+    },
+    "/users/{userId}/workflows/{workflowId}": {
+      "schema": { "$ref": "#/entities/AutomationWorkflow" },
+      "description": "AI-generated automation workflows for social media and Reels."
     },
     "/users/{userId}/settings/{settingId}": {
       "schema": { "$ref": "#/entities/WorkspaceSetting" },

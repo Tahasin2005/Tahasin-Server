@@ -58,10 +58,20 @@ export async function getDriveStorageQuota(accessToken: string): Promise<DriveSt
 
 export async function listDriveFiles(
   accessToken: string,
-  options?: { query?: string; category?: 'all' | 'image' | 'video' | 'document' | 'audio' | 'folder' }
+  options?: {
+    query?: string;
+    category?: 'all' | 'image' | 'video' | 'document' | 'audio' | 'folder';
+    parentId?: string | null;
+    accountEmail?: string;
+  }
 ): Promise<DriveFileItem[]> {
   const clauses: string[] = ['trashed = false'];
   const category = options?.category || 'all';
+
+  if (options?.parentId) {
+    const safeParent = options.parentId.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    clauses.push(`'${safeParent}' in parents`);
+  }
 
   if (category === 'image') {
     clauses.push("mimeType contains 'image/'");
@@ -87,7 +97,7 @@ export async function listDriveFiles(
     pageSize: '60',
     orderBy: 'modifiedTime desc',
     fields:
-      'files(id,name,mimeType,size,modifiedTime,webViewLink,thumbnailLink,description,shared,permissions(id,type,role),appProperties)',
+      'files(id,name,mimeType,size,modifiedTime,webViewLink,thumbnailLink,description,shared,parents,permissions(id,type,role),appProperties)',
   });
 
   const res = await driveFetch(`${DRIVE_API}/files?${params.toString()}`, accessToken);
@@ -102,6 +112,7 @@ export async function listDriveFiles(
       thumbnailLink?: string;
       description?: string;
       shared?: boolean;
+      parents?: string[];
       permissions?: DrivePermission[];
       appProperties?: { tahsinPurpose?: string; tahsinCategory?: string };
     }>;
@@ -117,6 +128,8 @@ export async function listDriveFiles(
     thumbnailLink: f.thumbnailLink,
     description: f.description,
     shared: Boolean(f.shared),
+    parents: f.parents || [],
+    accountEmail: options?.accountEmail,
     permissions: f.permissions || [],
     appProperties: f.appProperties,
   }));
@@ -279,6 +292,182 @@ export async function deleteDriveFile(accessToken: string, fileId: string): Prom
   await driveFetch(`${DRIVE_API}/files/${fileId}`, accessToken, {
     method: 'DELETE',
   });
+}
+
+export async function createDriveFolder(
+  accessToken: string,
+  folderName: string,
+  parentId?: string | null,
+  accountEmail?: string
+): Promise<DriveFileItem> {
+  const res = await driveFetch(
+    `${DRIVE_API}/files?fields=id,name,mimeType,modifiedTime,webViewLink,parents`,
+    accessToken,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: folderName.trim() || 'New Folder',
+        mimeType: 'application/vnd.google-apps.folder',
+        ...(parentId ? { parents: [parentId] } : {}),
+      }),
+    }
+  );
+  const created = (await res.json()) as {
+    id: string;
+    name: string;
+    mimeType: string;
+    modifiedTime?: string;
+    webViewLink?: string;
+    parents?: string[];
+  };
+  return {
+    id: created.id,
+    name: created.name,
+    mimeType: created.mimeType,
+    sizeBytes: 0,
+    modifiedTime: created.modifiedTime || new Date().toISOString(),
+    webViewLink: created.webViewLink,
+    parents: created.parents || [],
+    accountEmail,
+    shared: false,
+    permissions: [],
+  };
+}
+
+export async function moveDriveFileToFolder(
+  accessToken: string,
+  fileId: string,
+  newParentId: string,
+  currentParents: string[] = []
+): Promise<{ parents: string[] }> {
+  const params = new URLSearchParams({
+    addParents: newParentId,
+    fields: 'id,parents',
+  });
+  const toRemove = currentParents.filter((p) => p && p !== newParentId);
+  if (toRemove.length > 0) {
+    params.set('removeParents', toRemove.join(','));
+  }
+  const res = await driveFetch(`${DRIVE_API}/files/${fileId}?${params.toString()}`, accessToken, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+  const data = (await res.json()) as { parents?: string[] };
+  return { parents: data.parents || [newParentId] };
+}
+
+export async function uploadFileIntoDriveFolder(
+  accessToken: string,
+  file: File,
+  targetFolderId: string | null,
+  category: MediaCategory,
+  purpose: MediaPurpose,
+  makePublic: boolean,
+  sectionFolderName?: string
+): Promise<DriveFileItem> {
+  let finalFolderId = targetFolderId;
+  if (!finalFolderId) {
+    const rootFolderId = await ensureFolder(accessToken, 'Tahasin Server');
+    const subFolderName =
+      sectionFolderName ||
+      (category === 'image'
+        ? 'Images'
+        : category === 'video'
+          ? 'Videos'
+          : category === 'audio'
+            ? 'Audio'
+            : 'Documents');
+    finalFolderId = await ensureFolder(accessToken, subFolderName, rootFolderId);
+  }
+
+  const metadata = {
+    name: file.name,
+    parents: [finalFolderId],
+    description: `Tahasin Server · Purpose: ${purpose}`,
+    appProperties: {
+      tahsinPurpose: purpose,
+      tahsinCategory: category,
+    },
+  };
+
+  const form = new FormData();
+  form.append(
+    'metadata',
+    new Blob([JSON.stringify(metadata)], { type: 'application/json' })
+  );
+  form.append('file', file);
+
+  const res = await driveFetch(
+    `${DRIVE_UPLOAD_API}/files?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime,webViewLink,thumbnailLink,description,shared,parents,permissions(id,type,role),appProperties`,
+    accessToken,
+    {
+      method: 'POST',
+      body: form,
+    }
+  );
+
+  const uploaded = (await res.json()) as {
+    id: string;
+    name: string;
+    mimeType: string;
+    size?: string;
+    modifiedTime: string;
+    webViewLink?: string;
+    thumbnailLink?: string;
+    description?: string;
+    shared?: boolean;
+    parents?: string[];
+    permissions?: DrivePermission[];
+    appProperties?: { tahsinPurpose?: string; tahsinCategory?: string };
+  };
+
+  let permissions = uploaded.permissions || [];
+  let shared = Boolean(uploaded.shared);
+
+  if (makePublic) {
+    const perm = await setDrivePublicSharing(accessToken, uploaded.id, true, permissions);
+    permissions = perm.permissions;
+    shared = perm.isPublic;
+  }
+
+  return {
+    id: uploaded.id,
+    name: uploaded.name,
+    mimeType: uploaded.mimeType,
+    sizeBytes: Number(uploaded.size || file.size),
+    modifiedTime: uploaded.modifiedTime,
+    webViewLink: uploaded.webViewLink,
+    thumbnailLink: uploaded.thumbnailLink,
+    description: uploaded.description,
+    shared,
+    parents: uploaded.parents || [finalFolderId],
+    permissions,
+    appProperties: uploaded.appProperties,
+  };
+}
+
+export async function uploadTextFileToDrive(
+  accessToken: string,
+  fileName: string,
+  content: string,
+  mimeType: string,
+  projectFolderName: string
+): Promise<DriveFileItem> {
+  const rootFolderId = await ensureFolder(accessToken, 'Tahasin Server');
+  const projectsFolderId = await ensureFolder(accessToken, 'AI Projects', rootFolderId);
+  const projectSubId = await ensureFolder(accessToken, projectFolderName, projectsFolderId);
+
+  const file = new File([content], fileName, { type: mimeType || 'text/plain' });
+  return uploadFileIntoDriveFolder(
+    accessToken,
+    file,
+    projectSubId,
+    'document',
+    'Personal Vault',
+    false
+  );
 }
 
 export async function fetchDriveFileBlobUrl(

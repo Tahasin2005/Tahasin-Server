@@ -16,6 +16,7 @@ import {
   TAHSIN_PROJECT_ID,
 } from './firebaseApp';
 import type {
+  AutomationWorkflow,
   CustomAiPersona,
   DailyAgentTask,
   DriveRoutingConfig,
@@ -23,6 +24,8 @@ import type {
   NoteFolder,
   SecuritySettings,
   SocialAutomationItem,
+  StorageSection,
+  WorkspaceFile,
 } from '../types';
 
 export enum OperationType {
@@ -89,6 +92,9 @@ export interface WorkspacePersistedData {
   automations: SocialAutomationItem[];
   agentTasks: DailyAgentTask[];
   aiPersonas: CustomAiPersona[];
+  storageSections: StorageSection[];
+  workspaceFiles: WorkspaceFile[];
+  workflows: AutomationWorkflow[];
   security: SecuritySettings;
   driveRouting: DriveRoutingConfig;
   syncStatus: SyncStatus;
@@ -135,6 +141,41 @@ export const DEFAULT_DRIVE_ROUTING: DriveRoutingConfig = {
   updatedAt: '',
 };
 
+export const DEFAULT_STORAGE_SECTIONS: StorageSection[] = [
+  {
+    id: 'sec_images',
+    name: 'Images',
+    mediaKind: 'image',
+    assignedEmails: [],
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'sec_videos',
+    name: 'Videos',
+    mediaKind: 'video',
+    assignedEmails: [],
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'sec_documents',
+    name: 'Documents',
+    mediaKind: 'document',
+    assignedEmails: [],
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'sec_audio',
+    name: 'Audio',
+    mediaKind: 'audio',
+    assignedEmails: [],
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+];
+
 function getAuthenticatedUid(): string | null {
   return auth.currentUser?.uid || null;
 }
@@ -147,12 +188,20 @@ function sanitizeId(id: string): string {
 export async function loadWorkspaceData(email: string): Promise<WorkspacePersistedData> {
   const uid = getAuthenticatedUid();
   if (!uid) {
+    const localSections = readLocal<StorageSection[]>(
+      email,
+      'storage_sections',
+      DEFAULT_STORAGE_SECTIONS
+    );
     return {
       folders: readLocal<NoteFolder[]>(email, 'folders', []),
       notes: readLocal<NoteDocument[]>(email, 'notes', []),
       automations: readLocal<SocialAutomationItem[]>(email, 'automations', []),
       agentTasks: readLocal<DailyAgentTask[]>(email, 'agent_tasks', []),
       aiPersonas: readLocal<CustomAiPersona[]>(email, 'ai_personas', []),
+      storageSections: localSections.length > 0 ? localSections : DEFAULT_STORAGE_SECTIONS,
+      workspaceFiles: readLocal<WorkspaceFile[]>(email, 'workspace_files', []),
+      workflows: readLocal<AutomationWorkflow[]>(email, 'workflows', []),
       security: readLocal<SecuritySettings>(email, 'security', DEFAULT_SECURITY),
       driveRouting: readLocal<DriveRoutingConfig>(email, 'drive_routing', DEFAULT_DRIVE_ROUTING),
       syncStatus: 'local-fallback',
@@ -168,6 +217,9 @@ export async function loadWorkspaceData(email: string): Promise<WorkspacePersist
       automationsSnap,
       tasksSnap,
       personasSnap,
+      sectionsSnap,
+      wsFilesSnap,
+      workflowsSnap,
       securitySnap,
       routingSnap,
     ] = await Promise.all([
@@ -181,6 +233,23 @@ export async function loadWorkspaceData(email: string): Promise<WorkspacePersist
       ),
       getDocs(
         query(collection(db, 'users', uid, 'ai_personas'), where('ownerId', '==', uid), limit(100))
+      ),
+      getDocs(
+        query(
+          collection(db, 'users', uid, 'storage_sections'),
+          where('ownerId', '==', uid),
+          limit(60)
+        )
+      ),
+      getDocs(
+        query(
+          collection(db, 'users', uid, 'workspace_files'),
+          where('ownerId', '==', uid),
+          limit(200)
+        )
+      ),
+      getDocs(
+        query(collection(db, 'users', uid, 'workflows'), where('ownerId', '==', uid), limit(100))
       ),
       getDoc(doc(db, 'users', uid, 'settings', 'security')),
       getDoc(doc(db, 'users', uid, 'settings', 'drive_routing')),
@@ -258,6 +327,51 @@ export async function loadWorkspaceData(email: string): Promise<WorkspacePersist
       };
     });
 
+    const loadedSections: StorageSection[] = sectionsSnap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: String(data.id || d.id),
+        name: String(data.name || 'Section'),
+        mediaKind: (data.mediaKind as StorageSection['mediaKind']) || 'custom',
+        assignedEmails: Array.isArray(data.assignedEmails) ? data.assignedEmails.map(String) : [],
+        createdAt: String(data.createdAt || ''),
+        updatedAt: String(data.updatedAt || ''),
+      };
+    });
+    const storageSections =
+      loadedSections.length > 0 ? loadedSections : DEFAULT_STORAGE_SECTIONS;
+
+    const workspaceFiles: WorkspaceFile[] = wsFilesSnap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: String(data.id || d.id),
+        folderName: String(data.folderName || 'Workspace'),
+        fileName: String(data.fileName || 'file.txt'),
+        content: String(data.content || ''),
+        mimeType: String(data.mimeType || 'text/plain'),
+        sizeBytes: Number(data.sizeBytes || 0),
+        movedToDrive: Boolean(data.movedToDrive),
+        driveFileId: typeof data.driveFileId === 'string' ? data.driveFileId : undefined,
+        createdAt: String(data.createdAt || ''),
+        updatedAt: String(data.updatedAt || ''),
+      };
+    });
+
+    const workflows: AutomationWorkflow[] = workflowsSnap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: String(data.id || d.id),
+        name: String(data.name || 'Automation'),
+        description: String(data.description || ''),
+        platform: (data.platform as AutomationWorkflow['platform']) || 'YouTube',
+        triggerSchedule: String(data.triggerSchedule || 'Manual'),
+        steps: Array.isArray(data.steps) ? data.steps.map(String) : [],
+        enabled: Boolean(data.enabled),
+        createdAt: String(data.createdAt || ''),
+        updatedAt: String(data.updatedAt || ''),
+      };
+    });
+
     const security: SecuritySettings = securitySnap.exists()
       ? {
           lockEnabled: Boolean(securitySnap.data().lockEnabled),
@@ -296,6 +410,9 @@ export async function loadWorkspaceData(email: string): Promise<WorkspacePersist
     writeLocal(email, 'automations', automations);
     writeLocal(email, 'agent_tasks', agentTasks);
     writeLocal(email, 'ai_personas', aiPersonas);
+    writeLocal(email, 'storage_sections', storageSections);
+    writeLocal(email, 'workspace_files', workspaceFiles);
+    writeLocal(email, 'workflows', workflows);
     writeLocal(email, 'security', security);
     writeLocal(email, 'drive_routing', driveRouting);
 
@@ -305,18 +422,29 @@ export async function loadWorkspaceData(email: string): Promise<WorkspacePersist
       automations,
       agentTasks,
       aiPersonas,
+      storageSections,
+      workspaceFiles,
+      workflows,
       security,
       driveRouting,
       syncStatus: 'synced',
     };
   } catch (err) {
     const errInfo = handleFirestoreError(err, OperationType.LIST, basePath);
+    const localSections = readLocal<StorageSection[]>(
+      email,
+      'storage_sections',
+      DEFAULT_STORAGE_SECTIONS
+    );
     return {
       folders: readLocal<NoteFolder[]>(email, 'folders', []),
       notes: readLocal<NoteDocument[]>(email, 'notes', []),
       automations: readLocal<SocialAutomationItem[]>(email, 'automations', []),
       agentTasks: readLocal<DailyAgentTask[]>(email, 'agent_tasks', []),
       aiPersonas: readLocal<CustomAiPersona[]>(email, 'ai_personas', []),
+      storageSections: localSections.length > 0 ? localSections : DEFAULT_STORAGE_SECTIONS,
+      workspaceFiles: readLocal<WorkspaceFile[]>(email, 'workspace_files', []),
+      workflows: readLocal<AutomationWorkflow[]>(email, 'workflows', []),
       security: readLocal<SecuritySettings>(email, 'security', DEFAULT_SECURITY),
       driveRouting: readLocal<DriveRoutingConfig>(email, 'drive_routing', DEFAULT_DRIVE_ROUTING),
       syncStatus: 'local-fallback',
@@ -564,6 +692,155 @@ export async function removeAiPersona(
   const path = `users/${uid}/ai_personas/${id}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'ai_personas', id));
+    return 'synced';
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+    return 'local-fallback';
+  }
+}
+
+export async function saveStorageSection(
+  email: string,
+  section: StorageSection,
+  allSections: StorageSection[]
+): Promise<SyncStatus> {
+  writeLocal(email, 'storage_sections', allSections);
+  const uid = getAuthenticatedUid();
+  if (!uid) return 'local-fallback';
+  const id = sanitizeId(section.id);
+  const path = `users/${uid}/storage_sections/${id}`;
+  try {
+    const now = new Date().toISOString();
+    await setDoc(doc(db, 'users', uid, 'storage_sections', id), {
+      id,
+      ownerId: uid,
+      name: (section.name.trim() || 'Section').slice(0, 120),
+      mediaKind: section.mediaKind,
+      assignedEmails: (section.assignedEmails || []).slice(0, 20).map((e) => e.slice(0, 254)),
+      createdAt: (section.createdAt || now).slice(0, 64),
+      updatedAt: (section.updatedAt || now).slice(0, 64),
+    });
+    return 'synced';
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+    return 'local-fallback';
+  }
+}
+
+export async function removeStorageSection(
+  email: string,
+  sectionId: string,
+  remainingSections: StorageSection[]
+): Promise<SyncStatus> {
+  writeLocal(email, 'storage_sections', remainingSections);
+  const uid = getAuthenticatedUid();
+  if (!uid) return 'local-fallback';
+  const id = sanitizeId(sectionId);
+  const path = `users/${uid}/storage_sections/${id}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'storage_sections', id));
+    return 'synced';
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+    return 'local-fallback';
+  }
+}
+
+export async function saveWorkspaceFile(
+  email: string,
+  file: WorkspaceFile,
+  allFiles: WorkspaceFile[]
+): Promise<SyncStatus> {
+  writeLocal(email, 'workspace_files', allFiles);
+  const uid = getAuthenticatedUid();
+  if (!uid) return 'local-fallback';
+  const id = sanitizeId(file.id);
+  const path = `users/${uid}/workspace_files/${id}`;
+  try {
+    const now = new Date().toISOString();
+    const content = (file.content || '').slice(0, 120000);
+    await setDoc(doc(db, 'users', uid, 'workspace_files', id), {
+      id,
+      ownerId: uid,
+      folderName: (file.folderName.trim() || 'AI Project').slice(0, 160),
+      fileName: (file.fileName.trim() || 'file.txt').slice(0, 200),
+      content,
+      mimeType: (file.mimeType || 'text/plain').slice(0, 120),
+      sizeBytes: Math.min(500000, Math.max(0, Number(file.sizeBytes) || content.length)),
+      movedToDrive: Boolean(file.movedToDrive),
+      driveFileId: file.driveFileId ? file.driveFileId.slice(0, 256) : null,
+      createdAt: (file.createdAt || now).slice(0, 64),
+      updatedAt: (file.updatedAt || now).slice(0, 64),
+    });
+    return 'synced';
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+    return 'local-fallback';
+  }
+}
+
+export async function removeWorkspaceFile(
+  email: string,
+  fileId: string,
+  remainingFiles: WorkspaceFile[]
+): Promise<SyncStatus> {
+  writeLocal(email, 'workspace_files', remainingFiles);
+  const uid = getAuthenticatedUid();
+  if (!uid) return 'local-fallback';
+  const id = sanitizeId(fileId);
+  const path = `users/${uid}/workspace_files/${id}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'workspace_files', id));
+    return 'synced';
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+    return 'local-fallback';
+  }
+}
+
+export async function saveWorkflow(
+  email: string,
+  workflow: AutomationWorkflow,
+  allWorkflows: AutomationWorkflow[]
+): Promise<SyncStatus> {
+  writeLocal(email, 'workflows', allWorkflows);
+  const uid = getAuthenticatedUid();
+  if (!uid) return 'local-fallback';
+  const id = sanitizeId(workflow.id);
+  const path = `users/${uid}/workflows/${id}`;
+  try {
+    const now = new Date().toISOString();
+    await setDoc(doc(db, 'users', uid, 'workflows', id), {
+      id,
+      ownerId: uid,
+      name: (workflow.name.trim() || 'Automation').slice(0, 160),
+      description: (workflow.description || '').slice(0, 2000),
+      platform: workflow.platform,
+      triggerSchedule: (workflow.triggerSchedule.trim() || 'Manual').slice(0, 120),
+      steps: (workflow.steps || []).slice(0, 20).map((s) => String(s).slice(0, 400)),
+      enabled: Boolean(workflow.enabled),
+      createdAt: (workflow.createdAt || now).slice(0, 64),
+      updatedAt: (workflow.updatedAt || now).slice(0, 64),
+    });
+    return 'synced';
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+    return 'local-fallback';
+  }
+}
+
+export async function removeWorkflow(
+  email: string,
+  workflowId: string,
+  remainingWorkflows: AutomationWorkflow[]
+): Promise<SyncStatus> {
+  writeLocal(email, 'workflows', remainingWorkflows);
+  const uid = getAuthenticatedUid();
+  if (!uid) return 'local-fallback';
+  const id = sanitizeId(workflowId);
+  const path = `users/${uid}/workflows/${id}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'workflows', id));
     return 'synced';
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);

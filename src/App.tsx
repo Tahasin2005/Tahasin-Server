@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarClock,
-  Film,
   FolderTree,
   HardDrive,
   LayoutDashboard,
@@ -14,15 +13,14 @@ import {
   X,
 } from 'lucide-react';
 import { AgentView } from './components/AgentView';
+import { AutomationHubView } from './components/AutomationHubView';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { DriveVaultView } from './components/DriveVaultView';
 import { GmailHubView } from './components/GmailHubView';
 import { NotesTreeView } from './components/NotesTreeView';
 import { OverviewView } from './components/OverviewView';
-import { ReelsStudioView } from './components/ReelsStudioView';
 import { SecuritySettingsView } from './components/SecuritySettingsView';
 import { SignedOutConnect } from './components/SignedOutConnect';
-import { SocialStudioView } from './components/SocialStudioView';
 import { VaultLockScreen } from './components/VaultLockScreen';
 import {
   formatBytes,
@@ -41,29 +39,34 @@ import {
   setActiveAccountEmail,
 } from './services/googleAuth';
 import {
-  DEFAULT_DRIVE_ROUTING,
+  DEFAULT_STORAGE_SECTIONS,
   loadWorkspaceData,
   removeAgentTask,
   removeAiPersona,
   removeAutomation,
   removeFolder,
   removeNote,
+  removeStorageSection,
+  removeWorkflow,
+  removeWorkspaceFile,
   saveAgentTask,
   saveAiPersona,
   saveAutomation,
-  saveDriveRouting,
   saveFolder,
   saveNote,
   saveSecuritySettings,
+  saveStorageSection,
+  saveWorkflow,
+  saveWorkspaceFile,
   type SyncStatus,
 } from './services/tahsinDb';
 import type {
+  AutomationWorkflow,
   ConfirmDialogState,
   ConnectedGoogleAccount,
   CustomAiPersona,
   DailyAgentTask,
   DriveFileItem,
-  DriveRoutingConfig,
   DriveStorageQuota,
   GmailMessageSummary,
   NavSection,
@@ -72,20 +75,30 @@ import type {
   ReelsHandoffPayload,
   SecuritySettings,
   SocialAutomationItem,
+  StorageSection,
+  WorkspaceFile,
 } from './types';
 
-const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof LayoutDashboard }> = [
+const PRIMARY_NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'drive', label: 'Storage', icon: HardDrive },
   { id: 'agent', label: 'AI Agent', icon: Mic },
-  { id: 'reels', label: 'Reels Studio', icon: Film },
-  { id: 'drive', label: 'Drive Vault', icon: HardDrive },
-  { id: 'gmail', label: 'Gmail Hub', icon: Mail },
+  { id: 'social', label: 'Automation', icon: CalendarClock },
   { id: 'notes', label: 'Notes Tree', icon: FolderTree },
-  { id: 'social', label: 'Social Studio', icon: CalendarClock },
-  { id: 'security', label: 'Accounts & Lock', icon: Shield },
+  { id: 'gmail', label: 'Gmail Hub', icon: Mail },
 ];
 
-const AUTHORIZED_OWNER_EMAIL = 'tahasinahammed58@gmail.com';
+const SECURITY_NAV_ITEM = { id: 'security' as NavSection, label: 'Account Lock', icon: Shield };
+
+const AUTHORIZED_OWNER_EMAILS = [
+  'tahasinahammed58@gmail.com',
+  'tahsinahmedprivate@gmail.com',
+];
+
+function isAuthorizedOwnerEmail(email: string): boolean {
+  return AUTHORIZED_OWNER_EMAILS.includes(email.trim().toLowerCase());
+}
+
 const OWNER_PORTRAIT_URL = './assets/aistudio/Tahasin_Perfect_png_9aa9b730.png';
 
 const DEFAULT_CONFIRM: ConfirmDialogState = {
@@ -105,6 +118,8 @@ export default function App() {
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<ConnectedGoogleAccount[]>([]);
   const [activeAccount, setActiveAccount] = useState<ConnectedGoogleAccount | null>(null);
+  const [primaryOwnerEmail, setPrimaryOwnerEmail] = useState<string>(AUTHORIZED_OWNER_EMAILS[0]);
+  const loadedOwnerEmailRef = useRef<string | null>(null);
 
   // Navigation & mobile sidebar
   const [activeSection, setActiveSection] = useState<NavSection>('overview');
@@ -115,7 +130,6 @@ export default function App() {
   const [accountQuotas, setAccountQuotas] = useState<Record<string, DriveStorageQuota>>({});
   const [driveFiles, setDriveFiles] = useState<DriveFileItem[]>([]);
   const [isLoadingDrive, setIsLoadingDrive] = useState(false);
-  const [driveError, setDriveError] = useState<string | null>(null);
 
   // Live Gmail state
   const [gmailMessages, setGmailMessages] = useState<GmailMessageSummary[]>([]);
@@ -128,7 +142,11 @@ export default function App() {
   const [automations, setAutomations] = useState<SocialAutomationItem[]>([]);
   const [agentTasks, setAgentTasks] = useState<DailyAgentTask[]>([]);
   const [aiPersonas, setAiPersonas] = useState<CustomAiPersona[]>([]);
-  const [driveRouting, setDriveRouting] = useState<DriveRoutingConfig>(DEFAULT_DRIVE_ROUTING);
+  const [storageSections, setStorageSections] = useState<StorageSection[]>(
+    DEFAULT_STORAGE_SECTIONS
+  );
+  const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFile[]>([]);
+  const [workflows, setWorkflows] = useState<AutomationWorkflow[]>([]);
   const [security, setSecurity] = useState<SecuritySettings>({
     lockEnabled: false,
     passwordHash: null,
@@ -138,7 +156,7 @@ export default function App() {
   const [syncError, setSyncError] = useState<string | undefined>(undefined);
   const [isVaultLocked, setIsVaultLocked] = useState(false);
 
-  // Reels Studio -> Social Studio handoff
+  // Reels Studio -> Social Upload handoff inside Automation Hub
   const [pendingReelsHandoff, setPendingReelsHandoff] = useState<ReelsHandoffPayload | null>(null);
 
   // Confirmation modal
@@ -153,6 +171,7 @@ export default function App() {
     setNeedsAuth(true);
     setActiveAccount(null);
     setAccounts([]);
+    loadedOwnerEmailRef.current = null;
   }, []);
 
   const fetchDriveData = useCallback(
@@ -162,11 +181,14 @@ export default function App() {
       query = ''
     ) => {
       setIsLoadingDrive(true);
-      setDriveError(null);
       try {
         const [q, files] = await Promise.all([
           getDriveStorageQuota(account.accessToken),
-          listDriveFiles(account.accessToken, { category, query }),
+          listDriveFiles(account.accessToken, {
+            category,
+            query,
+            accountEmail: account.email,
+          }),
         ]);
         setQuota(q);
         setAccountQuotas((prev) => ({ ...prev, [account.email]: q }));
@@ -176,12 +198,25 @@ export default function App() {
           handleAuthExpired();
           return;
         }
-        setDriveError(err instanceof Error ? err.message : 'Unable to load Google Drive.');
       } finally {
         setIsLoadingDrive(false);
       }
     },
     [handleAuthExpired]
+  );
+
+  const handleRefreshAccountQuota = useCallback(
+    (account: ConnectedGoogleAccount) => {
+      getDriveStorageQuota(account.accessToken)
+        .then((q) => {
+          setAccountQuotas((prev) => ({ ...prev, [account.email]: q }));
+          if (activeAccount && account.email.toLowerCase() === activeAccount.email.toLowerCase()) {
+            setQuota(q);
+          }
+        })
+        .catch(() => {});
+    },
+    [activeAccount]
   );
 
   const fetchGmailData = useCallback(
@@ -205,13 +240,19 @@ export default function App() {
   );
 
   const loadDbForEmail = useCallback(async (email: string, checkLock = false) => {
-    const data = await loadWorkspaceData(email);
+    const normalized = email.trim().toLowerCase();
+    loadedOwnerEmailRef.current = normalized;
+    const data = await loadWorkspaceData(normalized);
     setFolders(data.folders);
     setNotes(data.notes);
     setAutomations(data.automations);
     setAgentTasks(data.agentTasks);
     setAiPersonas(data.aiPersonas);
-    setDriveRouting(data.driveRouting);
+    setStorageSections(
+      data.storageSections.length > 0 ? data.storageSections : DEFAULT_STORAGE_SECTIONS
+    );
+    setWorkspaceFiles(data.workspaceFiles);
+    setWorkflows(data.workflows);
     setSecurity(data.security);
     setSyncStatus(data.syncStatus);
     setSyncError(data.syncError);
@@ -223,31 +264,36 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = initAuth(
       (_user, _token, connected) => {
-        const hasAuthorizedOwner = connected.some(
-          (acc) => acc.email.toLowerCase() === AUTHORIZED_OWNER_EMAIL
-        );
-        if (!hasAuthorizedOwner) {
+        const ownerAcc = connected.find((acc) => isAuthorizedOwnerEmail(acc.email));
+        if (!ownerAcc) {
           setAccounts([]);
           setActiveAccount(null);
           setNeedsAuth(true);
           setIsCheckingAuth(false);
+          loadedOwnerEmailRef.current = null;
           return;
         }
-        const current = getActiveAccount() || connected[0] || null;
+        const ownerEmailNorm = ownerAcc.email.toLowerCase();
+        const current = getActiveAccount() || ownerAcc;
+        setPrimaryOwnerEmail(ownerEmailNorm);
         setAccounts(connected);
         setActiveAccount(current);
         setNeedsAuth(!current);
         setIsCheckingAuth(false);
+        if (loadedOwnerEmailRef.current !== ownerEmailNorm) {
+          void loadDbForEmail(ownerEmailNorm, true);
+        }
       },
       () => {
         setAccounts([]);
         setActiveAccount(null);
         setNeedsAuth(true);
         setIsCheckingAuth(false);
+        loadedOwnerEmailRef.current = null;
       }
     );
     return unsubscribe;
-  }, []);
+  }, [loadDbForEmail]);
 
   useEffect(() => {
     if (!activeAccount || needsAuth) return;
@@ -271,20 +317,22 @@ export default function App() {
     setAuthNotice(null);
     try {
       const result = await googleSignIn();
-      if (result.account.email.toLowerCase() !== AUTHORIZED_OWNER_EMAIL) {
+      if (!isAuthorizedOwnerEmail(result.account.email)) {
         await logoutAll();
         setAccounts([]);
         setActiveAccount(null);
         setNeedsAuth(true);
         setAuthNotice(
-          `Access Denied: "${result.account.email}" is not authorized. Only Tahasin Ahammed (${AUTHORIZED_OWNER_EMAIL}) can unlock Tahasin Server.`
+          `Access Denied: "${result.account.email}" is not authorized. Only Tahasin Ahammed (${AUTHORIZED_OWNER_EMAILS.join(' / ')}) can unlock Tahasin Server.`
         );
         return;
       }
+      const ownerEmailNorm = result.account.email.toLowerCase();
+      setPrimaryOwnerEmail(ownerEmailNorm);
       setAccounts(result.accounts);
       setActiveAccount(result.account);
       setNeedsAuth(false);
-      await loadDbForEmail(AUTHORIZED_OWNER_EMAIL, true);
+      await loadDbForEmail(ownerEmailNorm, true);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (msg.includes('unauthorized-domain')) {
@@ -337,6 +385,7 @@ export default function App() {
 
   const handleSignOut = async () => {
     await logoutAll();
+    loadedOwnerEmailRef.current = null;
     setAccounts([]);
     setActiveAccount(null);
     setNeedsAuth(true);
@@ -347,7 +396,7 @@ export default function App() {
   };
 
   // Database mutation handlers — anchored to the authorized owner profile
-  const ownerEmail = activeAccount ? AUTHORIZED_OWNER_EMAIL : '';
+  const ownerEmail = activeAccount ? primaryOwnerEmail : '';
 
   const handleSaveFolder = async (folder: NoteFolder) => {
     if (!ownerEmail) return;
@@ -435,10 +484,60 @@ export default function App() {
     setSyncStatus(status);
   };
 
-  const handleSaveDriveRouting = async (next: DriveRoutingConfig) => {
+  const handleSaveStorageSection = async (section: StorageSection) => {
     if (!ownerEmail) return;
-    setDriveRouting(next);
-    const status = await saveDriveRouting(ownerEmail, next);
+    const exists = storageSections.some((s) => s.id === section.id);
+    const next = exists
+      ? storageSections.map((s) => (s.id === section.id ? section : s))
+      : [...storageSections, section];
+    setStorageSections(next);
+    const status = await saveStorageSection(ownerEmail, section, next);
+    setSyncStatus(status);
+  };
+
+  const handleDeleteStorageSection = async (sectionId: string) => {
+    if (!ownerEmail) return;
+    const next = storageSections.filter((s) => s.id !== sectionId);
+    setStorageSections(next);
+    const status = await removeStorageSection(ownerEmail, sectionId, next);
+    setSyncStatus(status);
+  };
+
+  const handleSaveWorkspaceFile = async (file: WorkspaceFile) => {
+    if (!ownerEmail) return;
+    const exists = workspaceFiles.some((f) => f.id === file.id);
+    const next = exists
+      ? workspaceFiles.map((f) => (f.id === file.id ? file : f))
+      : [file, ...workspaceFiles];
+    setWorkspaceFiles(next);
+    const status = await saveWorkspaceFile(ownerEmail, file, next);
+    setSyncStatus(status);
+  };
+
+  const handleDeleteWorkspaceFile = async (fileId: string) => {
+    if (!ownerEmail) return;
+    const next = workspaceFiles.filter((f) => f.id !== fileId);
+    setWorkspaceFiles(next);
+    const status = await removeWorkspaceFile(ownerEmail, fileId, next);
+    setSyncStatus(status);
+  };
+
+  const handleSaveWorkflow = async (workflow: AutomationWorkflow) => {
+    if (!ownerEmail) return;
+    const exists = workflows.some((w) => w.id === workflow.id);
+    const next = exists
+      ? workflows.map((w) => (w.id === workflow.id ? workflow : w))
+      : [workflow, ...workflows];
+    setWorkflows(next);
+    const status = await saveWorkflow(ownerEmail, workflow, next);
+    setSyncStatus(status);
+  };
+
+  const handleDeleteWorkflow = async (workflowId: string) => {
+    if (!ownerEmail) return;
+    const next = workflows.filter((w) => w.id !== workflowId);
+    setWorkflows(next);
+    const status = await removeWorkflow(ownerEmail, workflowId, next);
     setSyncStatus(status);
   };
 
@@ -488,19 +587,20 @@ export default function App() {
       notesChars += block.length;
     }
 
-    const routingSummary = [
-      `Images -> ${driveRouting.imageAccount || 'Active Gmail'}`,
-      `Videos -> ${driveRouting.videoAccount || 'Active Gmail'}`,
-      `Documents -> ${driveRouting.documentAccount || 'Active Gmail'}`,
-      `Audio -> ${driveRouting.audioAccount || 'Active Gmail'}`,
-    ].join(' | ');
+    const sectionSummary = storageSections
+      .map(
+        (s) =>
+          `${s.name} -> ${s.assignedEmails.length > 0 ? s.assignedEmails.join(', ') : 'Active Gmail'}`
+      )
+      .join(' | ');
 
     return [
       `Active Google account: ${activeAccount.email} (${accounts.length} connected: ${accounts.map((a) => a.email).join(', ')})`,
-      `Dedicated Drive routing: ${routingSummary}`,
+      `Storage Vault sections: ${sectionSummary}`,
+      `Firebase Staging workspace files: ${workspaceFiles.length} (${workspaceFiles.filter((f) => !f.movedToDrive).length} pending move to Drive)`,
       `Active Google Drive storage: ${quotaText}, ${driveFiles.length} recent files visible`,
       `Gmail inbox: ${unread} unread out of ${gmailMessages.length} loaded messages`,
-      `Social automation queue: ${automations.length} posts`,
+      `Automation hub: ${workflows.length} saved workflows (${workflows.filter((w) => w.enabled).length} active), ${automations.length} scheduled/draft social posts`,
       `Notes tree total: ${notes.length} notes across ${folders.length} folders`,
       noteBlocks.length > 0
         ? `\n=== LIVE NOTES TREE MEMORY (${noteBlocks.length}/${notes.length} indexed) ===\n${noteBlocks.join('\n')}`
@@ -509,12 +609,14 @@ export default function App() {
   }, [
     activeAccount,
     accounts,
-    driveRouting,
+    storageSections,
+    workspaceFiles,
     quota,
     driveFiles.length,
     gmailMessages,
     notes,
     folders,
+    workflows,
     automations.length,
   ]);
 
@@ -535,7 +637,7 @@ export default function App() {
         onSignIn={handleLogin}
         isSigningIn={isLoggingIn}
         notice={authNotice}
-        authorizedEmail={AUTHORIZED_OWNER_EMAIL}
+        authorizedEmail={AUTHORIZED_OWNER_EMAILS.join(' / ')}
       />
     );
   }
@@ -552,31 +654,37 @@ export default function App() {
     );
   }
 
+  const normalizedSection: NavSection = activeSection === 'reels' ? 'social' : activeSection;
   const currentNavLabel =
-    NAV_ITEMS.find((item) => item.id === activeSection)?.label || 'Overview';
+    normalizedSection === 'security'
+      ? SECURITY_NAV_ITEM.label
+      : PRIMARY_NAV_ITEMS.find((item) => item.id === normalizedSection)?.label || 'Overview';
+
+  const SecurityIcon = SECURITY_NAV_ITEM.icon;
+  const isOwnerAvatar = isAuthorizedOwnerEmail(activeAccount.email);
 
   return (
-    <div className="flex min-h-screen bg-[#0B0F17] text-slate-100">
+    <div className="flex min-h-screen bg-[#0B0F17] bg-[radial-gradient(ellipse_at_top,rgba(56,189,248,0.06),transparent_55%)] text-slate-100">
       {/* Desktop Sidebar */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-800/80 bg-[#0E1420] lg:flex">
-        <div className="flex h-16 items-center border-b border-slate-800/80 px-6">
+      <aside className="glass-sidebar hidden w-64 shrink-0 flex-col lg:flex">
+        <div className="flex h-16 items-center border-b border-slate-800/70 px-6">
           <span className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap">
             Tahasin Server
           </span>
         </div>
 
         <nav className="flex-1 space-y-1 p-4" aria-label="Workspace navigation">
-          {NAV_ITEMS.map((item) => {
+          {PRIMARY_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
-            const isActive = activeSection === item.id;
+            const isActive = normalizedSection === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setActiveSection(item.id)}
-                className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
+                className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium transition-all whitespace-nowrap ${
                   isActive
-                    ? 'bg-sky-500/15 text-sky-300'
+                    ? 'bg-sky-500/15 text-sky-300 shadow-[inset_0_0_0_1px_rgba(56,189,248,0.22)]'
                     : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-100'
                 }`}
               >
@@ -587,14 +695,23 @@ export default function App() {
           })}
         </nav>
 
-        <div className="border-t border-slate-800/80 p-4 space-y-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="border-t border-slate-800/70 p-4 space-y-3">
+          <button
+            type="button"
+            onClick={() => setActiveSection('security')}
+            className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium transition-all whitespace-nowrap ${
+              normalizedSection === 'security'
+                ? 'bg-sky-500/15 text-sky-300 shadow-[inset_0_0_0_1px_rgba(56,189,248,0.22)]'
+                : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-100'
+            }`}
+          >
+            <SecurityIcon className="h-4 w-4 shrink-0" />
+            <span>{SECURITY_NAV_ITEM.label}</span>
+          </button>
+
+          <div className="border-t border-slate-800/70 pt-3 flex items-center gap-3 min-w-0">
             <img
-              src={
-                activeAccount.email.toLowerCase() === AUTHORIZED_OWNER_EMAIL
-                  ? OWNER_PORTRAIT_URL
-                  : activeAccount.photoURL || OWNER_PORTRAIT_URL
-              }
+              src={isOwnerAvatar ? OWNER_PORTRAIT_URL : activeAccount.photoURL || OWNER_PORTRAIT_URL}
               alt={activeAccount.displayName}
               referrerPolicy="no-referrer"
               className="h-9 w-9 rounded-full border border-sky-500/35 bg-[#0B0F17] object-cover object-top shrink-0"
@@ -610,7 +727,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleSignOut}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-800 px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white whitespace-nowrap"
+            className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-800/80 bg-slate-900/50 px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-800 hover:text-white whitespace-nowrap"
           >
             <LogOut className="h-3.5 w-3.5" />
             Sign Out
@@ -622,11 +739,11 @@ export default function App() {
       {isMobileMenuOpen && (
         <div className="fixed inset-0 z-40 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-black/70"
+            className="fixed inset-0 bg-black/70 backdrop-blur-xs"
             onClick={() => setIsMobileMenuOpen(false)}
           />
-          <aside className="relative z-10 flex w-64 flex-col border-r border-slate-800 bg-[#0E1420]">
-            <div className="flex h-14 items-center justify-between border-b border-slate-800 px-5">
+          <aside className="glass-sidebar relative z-10 flex w-64 flex-col">
+            <div className="flex h-14 items-center justify-between border-b border-slate-800/70 px-5">
               <span className="font-display text-base font-bold text-white">Tahasin Server</span>
               <button
                 type="button"
@@ -638,9 +755,9 @@ export default function App() {
               </button>
             </div>
             <nav className="flex-1 space-y-1 p-3">
-              {NAV_ITEMS.map((item) => {
+              {PRIMARY_NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
-                const isActive = activeSection === item.id;
+                const isActive = normalizedSection === item.id;
                 return (
                   <button
                     key={item.id}
@@ -661,7 +778,22 @@ export default function App() {
                 );
               })}
             </nav>
-            <div className="border-t border-slate-800 p-4">
+            <div className="border-t border-slate-800/70 p-3 space-y-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSection('security');
+                  setIsMobileMenuOpen(false);
+                }}
+                className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium ${
+                  normalizedSection === 'security'
+                    ? 'bg-sky-500/15 text-sky-300'
+                    : 'text-slate-400 hover:bg-slate-800/50 hover:text-slate-100'
+                }`}
+              >
+                <SecurityIcon className="h-4 w-4 shrink-0" />
+                <span>{SECURITY_NAV_ITEM.label}</span>
+              </button>
               <button
                 type="button"
                 onClick={handleSignOut}
@@ -677,7 +809,7 @@ export default function App() {
 
       {/* Main Content Shell */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 lg:h-16 items-center justify-between gap-4 border-b border-slate-800/80 bg-[#0B0F17]/95 px-4 backdrop-blur-xs lg:px-8">
+        <header className="glass-header sticky top-0 z-20 flex h-14 lg:h-16 items-center justify-between gap-4 px-4 lg:px-8">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -703,7 +835,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setIsVaultLocked(true)}
-                className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg border border-slate-800 bg-[#111827] px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+                className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg border border-slate-700/80 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-800"
               >
                 <Lock className="h-3.5 w-3.5 text-sky-400" />
                 Lock
@@ -714,180 +846,143 @@ export default function App() {
               onClick={() => setActiveSection('drive')}
               className="whitespace-nowrap shrink-0 rounded-lg bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-sky-400"
             >
-              Drive Upload
+              Storage
             </button>
           </div>
         </header>
 
-        <main
-          className={
-            activeSection === 'reels'
-              ? 'w-full flex-1 p-3 lg:p-5'
-              : 'mx-auto w-full max-w-7xl flex-1 p-5 lg:p-8'
-          }
-        >
-          {activeSection === 'overview' && (
-            <OverviewView
-              activeAccount={activeAccount}
-              connectedAccountsCount={accounts.length}
-              quota={quota}
-              driveFiles={driveFiles}
-              isLoadingDrive={isLoadingDrive}
-              gmailMessages={gmailMessages}
-              isLoadingGmail={isLoadingGmail}
-              notes={notes}
-              folders={folders}
-              automations={automations}
-              agentTasks={agentTasks}
-              onNavigate={setActiveSection}
-            />
-          )}
+        <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-5 lg:p-8">
+          <div key={normalizedSection} className="animate-view-enter">
+            {normalizedSection === 'overview' && (
+              <OverviewView
+                activeAccount={activeAccount}
+                connectedAccountsCount={accounts.length}
+                quota={quota}
+                driveFiles={driveFiles}
+                isLoadingDrive={isLoadingDrive}
+                gmailMessages={gmailMessages}
+                isLoadingGmail={isLoadingGmail}
+                notes={notes}
+                folders={folders}
+                automations={automations}
+                agentTasks={agentTasks}
+                onNavigate={setActiveSection}
+              />
+            )}
 
-          {activeSection === 'agent' && (
-            <AgentView
-              accessToken={activeAccount.accessToken}
-              workspaceContext={workspaceContext}
-              notesCount={notes.length}
-              tasks={agentTasks}
-              personas={aiPersonas}
-              onSaveTask={handleSaveAgentTask}
-              onDeleteTask={handleDeleteAgentTask}
-              onSavePersona={handleSaveAiPersona}
-              onDeletePersona={handleDeleteAiPersona}
-              onAuthExpired={handleAuthExpired}
-              requestConfirm={requestConfirm}
-            />
-          )}
+            {normalizedSection === 'agent' && (
+              <AgentView
+                accessToken={activeAccount.accessToken}
+                activeAccount={activeAccount}
+                workspaceContext={workspaceContext}
+                notesCount={notes.length}
+                tasks={agentTasks}
+                personas={aiPersonas}
+                onSaveTask={handleSaveAgentTask}
+                onDeleteTask={handleDeleteAgentTask}
+                onSavePersona={handleSaveAiPersona}
+                onDeletePersona={handleDeleteAiPersona}
+                onSaveWorkspaceFile={handleSaveWorkspaceFile}
+                onAuthExpired={handleAuthExpired}
+                requestConfirm={requestConfirm}
+              />
+            )}
 
-          {activeSection === 'reels' && (
-            <ReelsStudioView
-              accessToken={activeAccount.accessToken}
-              onDriveFileUploaded={(file) => {
-                setDriveFiles((prev) => [file, ...prev]);
-                getDriveStorageQuota(activeAccount.accessToken)
-                  .then((q) => {
-                    setQuota(q);
-                    setAccountQuotas((prev) => ({ ...prev, [activeAccount.email]: q }));
-                  })
-                  .catch(() => {});
-              }}
-              onSendToSocial={(payload) => {
-                setPendingReelsHandoff(payload);
-                setActiveSection('social');
-              }}
-              onAuthExpired={handleAuthExpired}
-            />
-          )}
+            {normalizedSection === 'drive' && (
+              <DriveVaultView
+                activeAccount={activeAccount}
+                accounts={accounts}
+                accountQuotas={accountQuotas}
+                storageSections={storageSections}
+                workspaceFiles={workspaceFiles}
+                onSaveSection={handleSaveStorageSection}
+                onDeleteSection={handleDeleteStorageSection}
+                onSaveWorkspaceFile={handleSaveWorkspaceFile}
+                onDeleteWorkspaceFile={handleDeleteWorkspaceFile}
+                onSwitchAccount={handleSwitchAccount}
+                onAddAccount={handleAddAnotherAccount}
+                quota={quota}
+                onRefreshQuota={handleRefreshAccountQuota}
+                onAuthExpired={handleAuthExpired}
+                requestConfirm={requestConfirm}
+              />
+            )}
 
-          {activeSection === 'drive' && (
-            <DriveVaultView
-              activeAccount={activeAccount}
-              accounts={accounts}
-              accountQuotas={accountQuotas}
-              driveRouting={driveRouting}
-              onSaveDriveRouting={handleSaveDriveRouting}
-              onSwitchAccount={handleSwitchAccount}
-              onAddAccount={handleAddAnotherAccount}
-              quota={quota}
-              files={driveFiles}
-              isLoading={isLoadingDrive}
-              error={driveError}
-              onRefresh={(cat, q) => fetchDriveData(activeAccount, cat, q)}
-              onFileAdded={(file, targetEmail) => {
-                if (targetEmail.toLowerCase() === activeAccount.email.toLowerCase()) {
+            {normalizedSection === 'gmail' && (
+              <GmailHubView
+                activeAccount={activeAccount}
+                accounts={accounts}
+                onSwitchAccount={handleSwitchAccount}
+                onAddAccount={handleAddAnotherAccount}
+                messages={gmailMessages}
+                isLoading={isLoadingGmail}
+                error={gmailError}
+                onRefresh={(q) => fetchGmailData(activeAccount, q)}
+                onMessageRead={(id) =>
+                  setGmailMessages((prev) =>
+                    prev.map((m) => (m.id === id ? { ...m, isUnread: false } : m))
+                  )
+                }
+                onAuthExpired={handleAuthExpired}
+                requestConfirm={requestConfirm}
+              />
+            )}
+
+            {normalizedSection === 'notes' && (
+              <NotesTreeView
+                folders={folders}
+                notes={notes}
+                syncStatus={syncStatus}
+                onSaveFolder={handleSaveFolder}
+                onDeleteFolder={handleDeleteFolder}
+                onSaveNote={handleSaveNote}
+                onDeleteNote={handleDeleteNote}
+                requestConfirm={requestConfirm}
+              />
+            )}
+
+            {normalizedSection === 'social' && (
+              <AutomationHubView
+                accessToken={activeAccount.accessToken}
+                driveFiles={driveFiles}
+                automations={automations}
+                workflows={workflows}
+                pendingHandoff={pendingReelsHandoff}
+                onConsumeHandoff={() => setPendingReelsHandoff(null)}
+                onDriveFileUploaded={(file) => {
                   setDriveFiles((prev) => [file, ...prev]);
-                }
-                const targetAcc = accounts.find(
-                  (a) => a.email.toLowerCase() === targetEmail.toLowerCase()
-                );
-                if (targetAcc) {
-                  getDriveStorageQuota(targetAcc.accessToken)
-                    .then((q) => {
-                      setAccountQuotas((prev) => ({ ...prev, [targetAcc.email]: q }));
-                      if (targetAcc.email.toLowerCase() === activeAccount.email.toLowerCase()) {
-                        setQuota(q);
-                      }
-                    })
-                    .catch(() => {});
-                }
-              }}
-              onFileUpdated={(updated) =>
-                setDriveFiles((prev) =>
-                  prev.map((f) => (f.id === updated.id ? updated : f))
-                )
-              }
-              onFileDeleted={(fileId) =>
-                setDriveFiles((prev) => prev.filter((f) => f.id !== fileId))
-              }
-              onAuthExpired={handleAuthExpired}
-              requestConfirm={requestConfirm}
-            />
-          )}
+                  handleRefreshAccountQuota(activeAccount);
+                }}
+                onSendToSocial={(payload) => {
+                  setPendingReelsHandoff(payload);
+                }}
+                onSaveAutomation={handleSaveAutomation}
+                onDeleteAutomation={handleDeleteAutomation}
+                onSaveWorkflow={handleSaveWorkflow}
+                onDeleteWorkflow={handleDeleteWorkflow}
+                onAuthExpired={handleAuthExpired}
+                requestConfirm={requestConfirm}
+              />
+            )}
 
-          {activeSection === 'gmail' && (
-            <GmailHubView
-              activeAccount={activeAccount}
-              accounts={accounts}
-              onSwitchAccount={handleSwitchAccount}
-              onAddAccount={handleAddAnotherAccount}
-              messages={gmailMessages}
-              isLoading={isLoadingGmail}
-              error={gmailError}
-              onRefresh={(q) => fetchGmailData(activeAccount, q)}
-              onMessageRead={(id) =>
-                setGmailMessages((prev) =>
-                  prev.map((m) => (m.id === id ? { ...m, isUnread: false } : m))
-                )
-              }
-              onAuthExpired={handleAuthExpired}
-              requestConfirm={requestConfirm}
-            />
-          )}
-
-          {activeSection === 'notes' && (
-            <NotesTreeView
-              folders={folders}
-              notes={notes}
-              syncStatus={syncStatus}
-              onSaveFolder={handleSaveFolder}
-              onDeleteFolder={handleDeleteFolder}
-              onSaveNote={handleSaveNote}
-              onDeleteNote={handleDeleteNote}
-              requestConfirm={requestConfirm}
-            />
-          )}
-
-          {activeSection === 'social' && (
-            <SocialStudioView
-              accessToken={activeAccount.accessToken}
-              driveFiles={driveFiles}
-              automations={automations}
-              pendingHandoff={pendingReelsHandoff}
-              onConsumeHandoff={() => setPendingReelsHandoff(null)}
-              onSaveAutomation={handleSaveAutomation}
-              onDeleteAutomation={handleDeleteAutomation}
-              onAuthExpired={handleAuthExpired}
-              requestConfirm={requestConfirm}
-            />
-          )}
-
-          {activeSection === 'security' && (
-            <SecuritySettingsView
-              activeAccount={activeAccount}
-              accounts={accounts}
-              onSwitchAccount={handleSwitchAccount}
-              onAddAccount={handleAddAnotherAccount}
-              onRemoveAccount={handleRemoveAccount}
-              security={security}
-              onUpdateSecurity={handleUpdateSecurity}
-              onLockNow={() => setIsVaultLocked(true)}
-              syncStatus={syncStatus}
-              syncError={syncError}
-              onResyncDb={() => loadDbForEmail(AUTHORIZED_OWNER_EMAIL, false)}
-              onAuthExpired={handleAuthExpired}
-              requestConfirm={requestConfirm}
-            />
-          )}
+            {normalizedSection === 'security' && (
+              <SecuritySettingsView
+                activeAccount={activeAccount}
+                accounts={accounts}
+                onSwitchAccount={handleSwitchAccount}
+                onAddAccount={handleAddAnotherAccount}
+                onRemoveAccount={handleRemoveAccount}
+                security={security}
+                onUpdateSecurity={handleUpdateSecurity}
+                onLockNow={() => setIsVaultLocked(true)}
+                syncStatus={syncStatus}
+                syncError={syncError}
+                onResyncDb={() => loadDbForEmail(primaryOwnerEmail, false)}
+                onAuthExpired={handleAuthExpired}
+                requestConfirm={requestConfirm}
+              />
+            )}
+          </div>
         </main>
       </div>
 

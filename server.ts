@@ -418,6 +418,266 @@ async function createServer() {
     }
   });
 
+  // Multi-Lane Parallel AI Execution (run 1 to 5 specialist AI engines simultaneously on the same task)
+  app.post('/api/agent/parallel', verifyGoogleBearer, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const body = req.body as {
+        prompt?: string;
+        lanes?: Array<{ id?: string; name?: string; model?: string; instruction?: string }>;
+        workspaceContext?: string;
+        useSearch?: boolean;
+      };
+
+      const prompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 6000) : '';
+      if (!prompt) {
+        res.status(400).json({ error: 'Please provide a task prompt.' });
+        return;
+      }
+
+      const rawLanes = Array.isArray(body.lanes) ? body.lanes.slice(0, 5) : [];
+      if (rawLanes.length === 0) {
+        res.status(400).json({ error: 'Select at least one AI lane to run.' });
+        return;
+      }
+
+      const workspaceContext =
+        typeof body.workspaceContext === 'string'
+          ? body.workspaceContext.slice(0, 20000)
+          : '';
+      const useSearch = Boolean(body.useSearch);
+
+      const results = await Promise.all(
+        rawLanes.map(async (lane, idx) => {
+          const laneId = typeof lane.id === 'string' ? lane.id : `lane_${idx}`;
+          const name = typeof lane.name === 'string' ? lane.name.slice(0, 80) : `AI Lane ${idx + 1}`;
+          const model =
+            typeof lane.model === 'string' && ALLOWED_MODELS.has(lane.model)
+              ? lane.model
+              : 'gemini-4-hydrogen';
+          const instruction =
+            typeof lane.instruction === 'string' ? lane.instruction.slice(0, 2000) : '';
+          const startedAt = Date.now();
+
+          try {
+            const systemInstruction = [
+              `You are "${name}", an independent specialist AI inside Tahasin Server executing Boss's order in parallel.`,
+              'Address the user respectfully as "Boss" (or "বস" in Bengali). Match Boss’s language automatically.',
+              instruction,
+              workspaceContext ? `Workspace Context:\n${workspaceContext}` : '',
+            ]
+              .filter(Boolean)
+              .join('\n\n');
+
+            const interaction = await ai.interactions.create({
+              model,
+              input: prompt,
+              system_instruction: systemInstruction,
+              tools: useSearch ? [{ type: 'google_search' }] : undefined,
+              store: false,
+            });
+
+            return {
+              laneId,
+              name,
+              model,
+              reply: interaction.output_text?.trim() || 'Completed with no output.',
+              durationMs: Date.now() - startedAt,
+            };
+          } catch (err) {
+            const { message } = getReadableErrorMessage(err);
+            return {
+              laneId,
+              name,
+              model,
+              reply: '',
+              error: message,
+              durationMs: Date.now() - startedAt,
+            };
+          }
+        })
+      );
+
+      res.json({ results, timestamp: new Date().toISOString() });
+    } catch (err) {
+      const { status, message } = getReadableErrorMessage(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // AI Project & Website Folder Structure Builder (saves to Firebase Staging -> Move to Drive)
+  app.post(
+    '/api/agent/build-project',
+    verifyGoogleBearer,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const body = req.body as {
+          prompt?: string;
+          folderName?: string;
+        };
+
+        const prompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 4000) : '';
+        const folderNameHint =
+          typeof body.folderName === 'string' ? body.folderName.trim().slice(0, 120) : '';
+
+        if (!prompt) {
+          res.status(400).json({ error: 'Please describe the folder or website you want to build.' });
+          return;
+        }
+
+        const interaction = await ai.interactions.create({
+          model: 'gemini-4-hydrogen',
+          input: [
+            folderNameHint ? `Preferred Folder Name: ${folderNameHint}` : '',
+            `Build Request: ${prompt}`,
+            'Generate clean, complete, production-ready files (up to 6 files such as index.html, styles.css, app.js, README.md, or requested structure).',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          system_instruction:
+            'You are Tahasin Server Project Architect. Generate complete, working multi-file website or project bundles inside a clean folder name so Boss can store them in Firebase Workspace Staging and move the folder to Google Drive.',
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                folderName: { type: 'string', description: 'Clean folder name for the project' },
+                summary: { type: 'string', description: 'Short plain summary of what was created' },
+                files: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      fileName: { type: 'string', description: 'Filename such as index.html' },
+                      mimeType: { type: 'string', description: 'MIME type like text/html' },
+                      content: { type: 'string', description: 'Complete file source content' },
+                    },
+                    required: ['fileName', 'mimeType', 'content'],
+                  },
+                },
+              },
+              required: ['folderName', 'summary', 'files'],
+            },
+          },
+        });
+
+        const raw = interaction.output_text?.trim() || '{}';
+        const parsed = JSON.parse(raw) as {
+          folderName?: string;
+          summary?: string;
+          files?: Array<{ fileName: string; mimeType: string; content: string }>;
+        };
+        res.json({
+          folderName: (parsed.folderName || folderNameHint || 'AI_Project').slice(0, 140),
+          summary: parsed.summary || 'Project files generated.',
+          files: Array.isArray(parsed.files) ? parsed.files.slice(0, 8) : [],
+        });
+      } catch (err) {
+        const { status, message } = getReadableErrorMessage(err);
+        res.status(status).json({ error: message });
+      }
+    }
+  );
+
+  // Automation Builder Chatbot (plans & creates structured Automation Workflows)
+  app.post(
+    '/api/automation/plan',
+    verifyGoogleBearer,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const body = req.body as {
+          message?: string;
+          history?: Array<{ role?: string; text?: string }>;
+          existingWorkflows?: string[];
+        };
+
+        const message = typeof body.message === 'string' ? body.message.trim().slice(0, 3000) : '';
+        if (!message) {
+          res.status(400).json({ error: 'Please describe the automation you want to build.' });
+          return;
+        }
+
+        const historyText = Array.isArray(body.history)
+          ? body.history
+              .slice(-8)
+              .map((m) => `${m.role === 'assistant' ? 'Automation AI' : 'Boss'}: ${String(m.text || '').slice(0, 800)}`)
+              .join('\n')
+          : '';
+        const existingText = Array.isArray(body.existingWorkflows) && body.existingWorkflows.length > 0
+          ? `Existing saved workflows: ${body.existingWorkflows.join(', ')}`
+          : 'No saved workflows yet.';
+
+        const interaction = await ai.interactions.create({
+          model: 'gemini-4-hydrogen',
+          input: [existingText, historyText, `Boss: ${message}`].filter(Boolean).join('\n\n'),
+          system_instruction: [
+            'You are the Automation Architect Chatbot inside Tahasin Server.',
+            'Address the user as "Boss" (or "বস" in Bengali) and match Boss’s language (Bengali or English).',
+            'Help Boss design practical workflows linking Reels Maker Studio, Google Drive Vault, YouTube Direct Upload, and Facebook/Instagram/TikTok/X scheduling.',
+            'Whenever Boss describes an automation they want, return a clear reply AND a ready-to-save proposedWorkflow object.',
+            'Be honest: YouTube video uploads can run directly via connected Google OAuth once YouTube Data API v3 is enabled; Facebook/Instagram/TikTok/X posts are prepared in the Post Queue with AI SEO and Drive media links.',
+          ].join('\n'),
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                reply: { type: 'string', description: 'Helpful conversational reply to Boss' },
+                hasWorkflow: {
+                  type: 'boolean',
+                  description: 'True if proposing a concrete workflow Boss can save',
+                },
+                proposedWorkflow: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string' },
+                    description: { type: 'string' },
+                    platform: {
+                      type: 'string',
+                      enum: ['YouTube', 'Facebook', 'Instagram', 'TikTok', 'X', 'Multi-Platform'],
+                    },
+                    triggerSchedule: { type: 'string' },
+                    steps: {
+                      type: 'array',
+                      items: { type: 'string' },
+                    },
+                  },
+                  required: ['name', 'description', 'platform', 'triggerSchedule', 'steps'],
+                },
+              },
+              required: ['reply', 'hasWorkflow'],
+            },
+          },
+        });
+
+        const raw = interaction.output_text?.trim() || '{}';
+        const parsed = JSON.parse(raw) as {
+          reply?: string;
+          hasWorkflow?: boolean;
+          proposedWorkflow?: {
+            name: string;
+            description: string;
+            platform: 'YouTube' | 'Facebook' | 'Instagram' | 'TikTok' | 'X' | 'Multi-Platform';
+            triggerSchedule: string;
+            steps: string[];
+          };
+        };
+
+        res.json({
+          reply: parsed.reply || 'Workflow plan ready, Boss.',
+          proposedWorkflow: parsed.hasWorkflow ? parsed.proposedWorkflow : undefined,
+          timestamp: new Date().toISOString(),
+        });
+      } catch (err) {
+        const { status, message } = getReadableErrorMessage(err);
+        res.status(status).json({ error: message });
+      }
+    }
+  );
+
   // 9:16 Reels & Shorts AI Script Director
   app.post('/api/reels/script', verifyGoogleBearer, async (req: AuthenticatedRequest, res: Response) => {
     try {

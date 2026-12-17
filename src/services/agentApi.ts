@@ -1,4 +1,11 @@
-import type { AgentChatMessage, GeneratedReelsScript } from '../types';
+import type {
+  AgentChatMessage,
+  AutomationWorkflow,
+  GeneratedProjectBundle,
+  GeneratedReelsScript,
+  ParallelAgentLane,
+  ParallelAgentResult,
+} from '../types';
 import { WorkspaceAuthError } from './driveService';
 
 async function authedPost<T>(
@@ -22,7 +29,7 @@ async function authedPost<T>(
   const contentType = res.headers.get('content-type') || '';
   if (res.status === 404 || !contentType.includes('application/json')) {
     throw new Error(
-      'AI server routes (/api/*) require a Node.js backend (AI Studio or Vercel). GitHub Pages runs the static frontend (Drive, Gmail, Notes, and Reels Studio).'
+      'AI server routes (/api/*) require a Node.js backend (AI Studio or Vercel). GitHub Pages runs the static frontend (Storage, Gmail, Notes, and Reels Studio).'
     );
   }
 
@@ -57,6 +64,55 @@ export async function sendAgentMessage(
     workspaceContext: options.workspaceContext,
     personaInstruction: options.personaInstruction,
   });
+}
+
+export async function runParallelAgents(
+  accessToken: string,
+  params: {
+    prompt: string;
+    lanes: ParallelAgentLane[];
+    workspaceContext: string;
+    useSearch?: boolean;
+  }
+): Promise<{ results: ParallelAgentResult[]; timestamp: string }> {
+  return authedPost<{ results: ParallelAgentResult[]; timestamp: string }>(
+    '/api/agent/parallel',
+    accessToken,
+    params
+  );
+}
+
+export async function buildProjectWithAi(
+  accessToken: string,
+  params: {
+    prompt: string;
+    folderName?: string;
+  }
+): Promise<GeneratedProjectBundle> {
+  return authedPost<GeneratedProjectBundle>('/api/agent/build-project', accessToken, params);
+}
+
+export interface AutomationPlanResponse {
+  reply: string;
+  proposedWorkflow?: {
+    name: string;
+    description: string;
+    platform: AutomationWorkflow['platform'];
+    triggerSchedule: string;
+    steps: string[];
+  };
+  timestamp: string;
+}
+
+export async function planAutomationWithAi(
+  accessToken: string,
+  params: {
+    message: string;
+    history: Array<Pick<AgentChatMessage, 'role' | 'text'>>;
+    existingWorkflows: string[];
+  }
+): Promise<AutomationPlanResponse> {
+  return authedPost<AutomationPlanResponse>('/api/automation/plan', accessToken, params);
 }
 
 export async function generateReelsScript(

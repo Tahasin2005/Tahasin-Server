@@ -16,7 +16,7 @@ service cloud.firestore {
       return isSignedIn()
         && request.auth.uid == userId
         && request.auth.token.email_verified == true
-        && request.auth.token.email == 'tahasinahammed58@gmail.com';
+        && request.auth.token.email in ['tahasinahammed58@gmail.com', 'tahsinahmedprivate@gmail.com'];
     }
 
     function isValidId(id) {
@@ -111,6 +111,55 @@ service cloud.firestore {
         && isValidString(data.createdAt, 1, 64);
     }
 
+    function isValidStorageSection(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'mediaKind', 'assignedEmails', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'mediaKind', 'assignedEmails', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.ownerId == request.auth.uid
+        && isValidString(data.name, 1, 120)
+        && data.mediaKind in ['image', 'video', 'document', 'audio', 'custom']
+        && data.assignedEmails is list
+        && data.assignedEmails.size() <= 20
+        && (data.assignedEmails.size() == 0 || (data.assignedEmails[0] is string && data.assignedEmails[0].size() <= 254))
+        && isValidString(data.createdAt, 1, 64)
+        && isValidString(data.updatedAt, 1, 64);
+    }
+
+    function isValidWorkspaceFile(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'folderName', 'fileName', 'content', 'mimeType', 'sizeBytes', 'movedToDrive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'folderName', 'fileName', 'content', 'mimeType', 'sizeBytes', 'movedToDrive', 'driveFileId', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.ownerId == request.auth.uid
+        && isValidString(data.folderName, 1, 160)
+        && isValidString(data.fileName, 1, 200)
+        && isValidString(data.content, 0, 120000)
+        && isValidString(data.mimeType, 1, 120)
+        && data.sizeBytes is number
+        && data.sizeBytes >= 0
+        && data.sizeBytes <= 500000
+        && data.movedToDrive is bool
+        && isOptionalStringOrNull(data, 'driveFileId', 256)
+        && isValidString(data.createdAt, 1, 64)
+        && isValidString(data.updatedAt, 1, 64);
+    }
+
+    function isValidWorkflow(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'description', 'platform', 'triggerSchedule', 'steps', 'enabled', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'description', 'platform', 'triggerSchedule', 'steps', 'enabled', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.ownerId == request.auth.uid
+        && isValidString(data.name, 1, 160)
+        && isValidString(data.description, 0, 2000)
+        && data.platform in ['YouTube', 'Facebook', 'Instagram', 'TikTok', 'X', 'Multi-Platform']
+        && isValidString(data.triggerSchedule, 1, 120)
+        && data.steps is list
+        && data.steps.size() <= 20
+        && (data.steps.size() == 0 || (data.steps[0] is string && data.steps[0].size() <= 400))
+        && data.enabled is bool
+        && isValidString(data.createdAt, 1, 64)
+        && isValidString(data.updatedAt, 1, 64);
+    }
+
     function isValidSetting(data, settingId) {
       return data.ownerId == request.auth.uid
         && isValidString(data.updatedAt, 1, 64)
@@ -201,6 +250,48 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'systemPrompt', 'preferredModel']);
       allow delete: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(personaId);
+    }
+
+    match /users/{userId}/storage_sections/{sectionId} {
+      allow get: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(sectionId);
+      allow list: if isAuthorizedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(sectionId)
+        && isValidStorageSection(incoming()) && incoming().id == sectionId;
+      allow update: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(sectionId)
+        && isValidStorageSection(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'mediaKind', 'assignedEmails', 'updatedAt']);
+      allow delete: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(sectionId);
+    }
+
+    match /users/{userId}/workspace_files/{fileId} {
+      allow get: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(fileId);
+      allow list: if isAuthorizedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(fileId)
+        && isValidWorkspaceFile(incoming()) && incoming().id == fileId;
+      allow update: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(fileId)
+        && isValidWorkspaceFile(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['folderName', 'fileName', 'content', 'mimeType', 'sizeBytes', 'movedToDrive', 'driveFileId', 'updatedAt']);
+      allow delete: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(fileId);
+    }
+
+    match /users/{userId}/workflows/{workflowId} {
+      allow get: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(workflowId);
+      allow list: if isAuthorizedOwner(userId) && isValidId(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(workflowId)
+        && isValidWorkflow(incoming()) && incoming().id == workflowId;
+      allow update: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(workflowId)
+        && isValidWorkflow(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'platform', 'triggerSchedule', 'steps', 'enabled', 'updatedAt']);
+      allow delete: if isAuthorizedOwner(userId) && isValidId(userId) && isValidId(workflowId);
     }
 
     match /users/{userId}/settings/{settingId} {

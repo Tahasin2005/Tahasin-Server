@@ -5,7 +5,6 @@ import {
   HardDrive,
   Mail,
   Mic,
-  Upload,
 } from 'lucide-react';
 import { formatBytes } from '../services/driveService';
 import type {
@@ -79,27 +78,27 @@ export function OverviewView({
               Welcome back, Boss
             </h1>
             <p className="mt-1 text-sm text-slate-400">
-              All connected Google Drive storage, Gmail threads, Firebase notes, Reels Studio, and AI
-              workflows in one place.
+              All connected Google Drive storage, Parallel AI Agent, Automation & Reels, Gmail
+              threads, and Notes Tree in one place.
             </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3 shrink-0">
           <button
             type="button"
-            onClick={() => onNavigate('reels')}
-            className="inline-flex items-center gap-2 whitespace-nowrap shrink-0 rounded-lg border border-slate-700 bg-[#111827] px-4 py-2 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-800"
+            onClick={() => onNavigate('social')}
+            className="glass-panel inline-flex items-center gap-2 whitespace-nowrap shrink-0 rounded-lg px-4 py-2 text-sm font-medium text-slate-200 transition-colors hover:border-sky-500/40 hover:text-white"
           >
-            <Upload className="h-4 w-4 text-sky-400" />
-            Reels Studio
+            <CalendarClock className="h-4 w-4 text-sky-400" />
+            Automation & Reels
           </button>
           <button
             type="button"
             onClick={() => onNavigate('drive')}
-            className="inline-flex items-center gap-2 whitespace-nowrap shrink-0 rounded-lg border border-slate-700 bg-[#111827] px-4 py-2 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-800"
+            className="glass-panel inline-flex items-center gap-2 whitespace-nowrap shrink-0 rounded-lg px-4 py-2 text-sm font-medium text-slate-200 transition-colors hover:border-sky-500/40 hover:text-white"
           >
             <HardDrive className="h-4 w-4 text-sky-400" />
-            Drive Vault
+            Storage
           </button>
           <button
             type="button"
@@ -117,7 +116,7 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => onNavigate('drive')}
-          className="group rounded-xl border border-slate-800 bg-[#111827] p-5 text-left transition-colors hover:border-slate-700"
+          className="glass-panel group rounded-xl p-5 text-left transition-colors hover:border-sky-500/35"
         >
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span>Google Drive Storage</span>
@@ -146,7 +145,7 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => onNavigate('gmail')}
-          className="group rounded-xl border border-slate-800 bg-[#111827] p-5 text-left transition-colors hover:border-slate-700"
+          className="glass-panel group rounded-xl p-5 text-left transition-colors hover:border-sky-500/35"
         >
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span>Gmail Inbox</span>
@@ -167,7 +166,7 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => onNavigate('notes')}
-          className="group rounded-xl border border-slate-800 bg-[#111827] p-5 text-left transition-colors hover:border-slate-700"
+          className="glass-panel group rounded-xl p-5 text-left transition-colors hover:border-sky-500/35"
         >
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span>Notes & Folders</span>
@@ -184,10 +183,10 @@ export function OverviewView({
         <button
           type="button"
           onClick={() => onNavigate('social')}
-          className="group rounded-xl border border-slate-800 bg-[#111827] p-5 text-left transition-colors hover:border-slate-700"
+          className="glass-panel group rounded-xl p-5 text-left transition-colors hover:border-sky-500/35"
         >
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Automation Queue</span>
+            <span>Automation & Reels</span>
             <CalendarClock className="h-4 w-4 text-sky-400" />
           </div>
           <p className="mt-3 font-mono-tabular text-2xl font-semibold text-white">
@@ -202,7 +201,7 @@ export function OverviewView({
 
       {/* Main 2-column summary panels */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <section className="rounded-xl border border-slate-800 bg-[#111827] p-6 lg:col-span-7">
+        <section className="glass-panel rounded-xl p-6 lg:col-span-7">
           <div className="flex items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
             <div>
               <h2 className="font-display text-base font-semibold text-white">
@@ -217,7 +216,7 @@ export function OverviewView({
               onClick={() => onNavigate('drive')}
               className="inline-flex items-center gap-1 text-xs font-medium text-sky-400 hover:text-sky-300 whitespace-nowrap shrink-0"
             >
-              Manage Vault
+              Open Storage
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -265,7 +264,7 @@ export function OverviewView({
           )}
         </section>
 
-        <section className="rounded-xl border border-slate-800 bg-[#111827] p-6 lg:col-span-5">
+        <section className="glass-panel rounded-xl p-6 lg:col-span-5">
           <div className="flex items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
             <div>
               <h2 className="font-display text-base font-semibold text-white">
